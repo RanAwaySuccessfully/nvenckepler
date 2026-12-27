@@ -55,7 +55,6 @@ static ID3D11DeviceContext context;
 #define error(...) ((void)++logs)
 #define error_hr(msg) ((void)++logs)
 #define NV_FAILED(call) ((call) != NV_ENC_SUCCESS)
-#define deque_push_back(list, ptr, size) ((void)++queued)
 
 static ID3D11Texture2D *get_tex_from_handle(struct nvenc_data *enc, uint32_t handle, IDXGIKeyedMutex **out)
 {
@@ -91,12 +90,13 @@ static NVENCSTATUS NVENCAPI map(void *s, NV_ENC_MAP_INPUT_RESOURCE *m)
 
 static NV_ENCODE_API_FUNCTION_LIST nv = {.nvEncMapInputResource = map};
 
-static bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs, void *pic, int64_t pts,
-			      struct encoder_packet *packet, bool *received)
+static bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs,
+	void *pic, int64_t pts, struct encoder_packet *packet, bool *received)
 {
 	(void)enc; (void)bs; (void)packet; (void)received;
 	assert(pic == (void *)3 && pts == 23 && mapped);
 	encoded++;
+	queued++; /* Mirrors acceptance in the common encoder, tested separately. */
 	return true;
 }
 

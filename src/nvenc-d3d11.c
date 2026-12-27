@@ -266,7 +266,6 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	}
 
 	nvtex->mapped_res = map.mappedResource;
-	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 
 	/* ------------------------------------ */
 	/* do actual encode call                */

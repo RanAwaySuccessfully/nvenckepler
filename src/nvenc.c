@@ -96,25 +96,33 @@ static bool nvenc_update(void *data, obs_data_t *settings)
 {
 	struct nvenc_data *enc = data;
 
-	/* Only support reconfiguration of CBR bitrate */
+	/* Reconfigure bitrate only if the active encoder supports it. */
 	if (enc->can_change_bitrate) {
-		enc->props.bitrate = obs_data_get_int(settings, "bitrate");
-		enc->props.max_bitrate = obs_data_get_int(settings, "max_bitrate");
+		int64_t bitrate = obs_data_get_int(settings, "bitrate");
+		int64_t max_bitrate = obs_data_get_int(settings, "max_bitrate");
+		bool vbr = enc->config.rcParams.rateControlMode == NV_ENC_PARAMS_RC_VBR;
+		bool cqvbr = vbr && astrcmpi(enc->props.rate_control, "CQVBR") == 0;
 
-		bool vbr = (enc->config.rcParams.rateControlMode == NV_ENC_PARAMS_RC_VBR);
-		enc->config.rcParams.averageBitRate = (uint32_t)enc->props.bitrate * 1000;
-		enc->config.rcParams.maxBitRate = vbr ? (uint32_t)enc->props.max_bitrate * 1000
-						      : (uint32_t)enc->props.bitrate * 1000;
+		/* Keep the live configuration intact until the driver accepts
+		 * the update. CQVBR has no average bitrate target by default. */
+		NV_ENC_CONFIG config = enc->config;
+		if (!cqvbr)
+			config.rcParams.averageBitRate = (uint32_t)bitrate * 1000;
+		config.rcParams.maxBitRate = vbr ? (uint32_t)max_bitrate * 1000 : (uint32_t)bitrate * 1000;
 
 		NV_ENC_RECONFIGURE_PARAMS params = {0};
 		params.version = NV_ENC_RECONFIGURE_PARAMS_VER;
 		params.reInitEncodeParams = enc->params;
+		params.reInitEncodeParams.encodeConfig = &config;
 		params.resetEncoder = 1;
 		params.forceIDR = 1;
 
-		if (NV_FAILED(nv.nvEncReconfigureEncoder(enc->session, &params))) {
+		if (NV_FAILED(nv.nvEncReconfigureEncoder(enc->session, &params)))
 			return false;
-		}
+
+		enc->config = config;
+		enc->props.bitrate = bitrate;
+		enc->props.max_bitrate = max_bitrate;
 	}
 
 	return true;
@@ -1125,6 +1133,8 @@ bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs, void *pi
 		return false;
 	}
 
+	/* Both SUCCESS and NEED_MORE_INPUT accept this input frame. */
+	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 	enc->encode_started = true;
 	enc->buffers_queued++;
 
