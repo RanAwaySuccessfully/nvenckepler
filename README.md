@@ -44,6 +44,31 @@ the hardware capabilities, independently of that option. HEVC recording in
 OBS still requires validation on supported hardware; the GTX 660 Ti can only
 validate the H.264 path.
 
+### Coexistence with the built-in OBS NVENC plugin
+
+The Kepler plugin uses its own encoder IDs (`nvenckepler_h264_tex` and
+`nvenckepler_hevc_tex`, with internal `_soft` fallbacks). The built-in
+OBS encoder can load independently, regardless of which of these two modules
+loads first. In Advanced Output, select **NVIDIA NVENC H.264 (Kepler Plugin)**
+or the corresponding HEVC entry when supported. Kepler fallback routes stay
+inside this plugin rather than invoking the built-in encoder.
+
+Before upgrading, export or duplicate your OBS profile. Previously saved
+profiles can contain shared IDs such as `obs_nvenc_h264_tex`. After all
+modules load, this plugin supplies those old IDs only if they are not
+already registered and the codec is supported. These aliases are deprecated
+so the new namespaced entries are preferred for new profiles. No profile
+files are edited by this plugin.
+
+If the official encoder owns an old ID, OBS cannot tell which plugin
+originally saved that ID. Existing profiles using it will use the official
+encoder unless you explicitly select the Kepler entry in Advanced Output
+and recheck your settings. Do not disable or remove the built-in plugin
+just to use the Kepler entry. Simple Output may select OBS's own hardware
+encoder IDs; use Advanced Output to select the Kepler implementation
+explicitly. The optional FFmpeg compatibility IDs retain their existing
+build-option behavior and are also registered only when unclaimed.
+
 ### How to build manually
 
 On Linux, make sure you have an appropriate version of `obs-studio` and

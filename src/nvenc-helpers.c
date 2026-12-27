@@ -19,7 +19,7 @@ static int num_devices;
 static int driver_version_major;
 static int driver_version_minor;
 
-#define error(format, ...) blog(LOG_ERROR, "[obs-nvenc] " format, ##__VA_ARGS__)
+#define error(format, ...) blog(LOG_ERROR, "[nvenckepler] " format, ##__VA_ARGS__)
 
 bool nv_fail2(obs_encoder_t *encoder, void *session, const char *format, ...)
 {
@@ -292,7 +292,7 @@ static bool nvenc_check(void)
 
 	const char *module_path = obs_get_module_binary_path(obs_current_module());
 	if (!module_path || !*module_path) {
-		blog(LOG_WARNING, "[NVENC] Failed to locate the plugin binary");
+		blog(LOG_WARNING, "[nvenckepler] Failed to locate the plugin binary");
 		goto fail;
 	}
 
@@ -307,21 +307,21 @@ static bool nvenc_check(void)
 	const char *tester_name = "nvenckepler-test";
 #endif
 	if (!separator) {
-		blog(LOG_WARNING, "[NVENC] Failed to locate the plugin directory: %s", module_path);
+		blog(LOG_WARNING, "[nvenckepler] Failed to locate the plugin directory: %s", module_path);
 		goto fail;
 	}
 	dstr_ncopy(&test_exe, module_path, separator - module_path + 1);
 	dstr_cat(&test_exe, tester_name);
 
 	if (!os_file_exists(test_exe.array)) {
-		blog(LOG_WARNING, "[NVENC] Test executable not found: %s", test_exe.array);
+		blog(LOG_WARNING, "[nvenckepler] Test executable not found: %s", test_exe.array);
 		goto fail;
 	}
 
 	args = os_process_args_create(test_exe.array);
 	os_process_pipe_t *pp = os_process_pipe_create2(args, "r");
 	if (!pp) {
-		blog(LOG_WARNING, "[NVENC] Failed to launch the NVENC test process: %s", test_exe.array);
+		blog(LOG_WARNING, "[nvenckepler] Failed to launch the NVENC test process: %s", test_exe.array);
 		goto fail;
 	}
 
@@ -337,18 +337,18 @@ static bool nvenc_check(void)
 	int exit_code = os_process_pipe_destroy(pp);
 
 	if (dstr_is_empty(&caps_str)) {
-		blog(LOG_WARNING, "[NVENC] Test process produced no output (exit code %d)", exit_code);
+		blog(LOG_WARNING, "[nvenckepler] Test process produced no output (exit code %d)", exit_code);
 		goto fail;
 	}
 
 	if (config_open_string(&config, caps_str.array) != 0) {
-		blog(LOG_WARNING, "[NVENC] Failed to open config string");
+		blog(LOG_WARNING, "[nvenckepler] Failed to open config string");
 		goto fail;
 	}
 
 	if (!config_get_bool(config, "general", "nvenc_supported") || exit_code != 0) {
 		const char *reason = config_get_string(config, "general", "reason");
-		blog(LOG_WARNING, "[NVENC] Test process failed (exit code %d): %s", exit_code,
+		blog(LOG_WARNING, "[nvenckepler] Test process failed (exit code %d): %s", exit_code,
 		     reason ? reason : "unknown");
 		goto fail;
 	}
@@ -362,11 +362,11 @@ static bool nvenc_check(void)
 	has_enabled_codec |= config_get_bool(config, "hevc", "codec_supported");
 #endif
 	if (!nvenc_ver || !cuda_ver || !driver_ver || devices <= 0) {
-		blog(LOG_WARNING, "[NVENC] Incomplete NVENC test results");
+		blog(LOG_WARNING, "[nvenckepler] Incomplete NVENC test results");
 		goto fail;
 	}
 	if (!has_enabled_codec) {
-		blog(LOG_WARNING, "[NVENC] No detected codec is enabled in this plugin build");
+		blog(LOG_WARNING, "[nvenckepler] No detected codec is enabled in this plugin build");
 		goto fail;
 	}
 
@@ -376,7 +376,7 @@ static bool nvenc_check(void)
 	sscanf(driver_ver, "%d.%d", &driver_version_major, &driver_version_minor);
 
 	blog(LOG_INFO,
-	     "[obs-nvenc] NVENC version: %d.%d (compiled) / %s (driver), "
+	     "[nvenckepler] NVENC version: %d.%d (compiled) / %s (driver), "
 	     "CUDA driver version: %s, AV1 supported: %s",
 	     NVCODEC_CONFIGURED_VERSION >> 4, NVCODEC_CONFIGURED_VERSION & 0xf, nvenc_ver, cuda_ver, "false");
 	success = true;
@@ -412,7 +412,6 @@ void obs_nvenc_load(void)
 {
 	pthread_mutex_init(&init_mutex, NULL);
 	register_encoders();
-	register_compat_encoders();
 }
 
 void obs_nvenc_unload(void)

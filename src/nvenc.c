@@ -644,7 +644,7 @@ static bool init_encoder_hevc(struct nvenc_data *enc, obs_data_t *settings)
 		config->profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
 		profile_is_10bpc = true;
 	} else if (is_10_bit(enc)) {
-		blog(LOG_WARNING, "[obs-nvenc] Forcing main10 for P010");
+		blog(LOG_WARNING, "[nvenckepler] Forcing main10 for P010");
 		config->profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
 		profile_is_10bpc = true;
 	} else {
@@ -842,16 +842,16 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 #endif
 
 	if (gpu_set && gpu != -1 && texture && !force_tex) {
-		blog(LOG_INFO, "[obs-nvenc] different GPU selected by user, falling back "
+		blog(LOG_INFO, "[nvenckepler] different GPU selected by user, falling back "
 			       "to non-texture encoder");
 		goto reroute;
 	}
 
 	if (obs_encoder_scaling_enabled(encoder)) {
 		if (obs_encoder_gpu_scaling_enabled(encoder)) {
-			blog(LOG_INFO, "[obs-nvenc] GPU scaling enabled");
+			blog(LOG_INFO, "[nvenckepler] GPU scaling enabled");
 		} else if (texture) {
-			blog(LOG_INFO, "[obs-nvenc] CPU scaling enabled, falling back to"
+			blog(LOG_INFO, "[nvenckepler] CPU scaling enabled, falling back to"
 				       " non-texture encoder");
 			goto reroute;
 		}
@@ -859,7 +859,7 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 
 	if (texture && !nvenc_video_tex_active(encoder, VIDEO_FORMAT_P010) &&
 	    !nvenc_video_tex_active(encoder, VIDEO_FORMAT_NV12)) {
-		blog(LOG_INFO, "[obs-nvenc] nv12/p010 not active, falling back to "
+		blog(LOG_INFO, "[nvenckepler] nv12/p010 not active, falling back to "
 			       "non-texture encoder");
 		goto reroute;
 	}
@@ -876,14 +876,7 @@ reroute:
 		return NULL;
 	}
 
-	switch (codec) {
-	case CODEC_H264:
-		return obs_encoder_create_rerouted(encoder, "obs_nvenc_h264_soft");
-	case CODEC_HEVC:
-		return obs_encoder_create_rerouted(encoder, "obs_nvenc_hevc_soft");
-	}
-
-	return NULL;
+	return nvenc_reroute_to_encoder(encoder, codec, false);
 }
 
 static void *h264_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
@@ -1251,7 +1244,7 @@ static bool nvenc_sei_data(void *data, uint8_t **sei, size_t *size)
 }
 
 struct obs_encoder_info h264_nvenc_info = {
-	.id = "obs_nvenc_h264_tex",
+	.id = NVENCKEPLER_H264_TEX_ID,
 	.codec = "h264",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_PASS_TEXTURE | OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI,
@@ -1272,7 +1265,7 @@ struct obs_encoder_info h264_nvenc_info = {
 
 #if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info hevc_nvenc_info = {
-	.id = "obs_nvenc_hevc_tex",
+	.id = NVENCKEPLER_HEVC_TEX_ID,
 	.codec = "hevc",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_PASS_TEXTURE | OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI,
@@ -1293,7 +1286,7 @@ struct obs_encoder_info hevc_nvenc_info = {
 #endif
 
 struct obs_encoder_info h264_nvenc_soft_info = {
-	.id = "obs_nvenc_h264_soft",
+	.id = NVENCKEPLER_H264_SOFT_ID,
 	.codec = "h264",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI | OBS_ENCODER_CAP_INTERNAL,
@@ -1311,7 +1304,7 @@ struct obs_encoder_info h264_nvenc_soft_info = {
 
 #if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info hevc_nvenc_soft_info = {
-	.id = "obs_nvenc_hevc_soft",
+	.id = NVENCKEPLER_HEVC_SOFT_ID,
 	.codec = "hevc",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI | OBS_ENCODER_CAP_INTERNAL,

@@ -32,14 +32,7 @@ static void *nvenc_reroute(enum codec_type codec, obs_data_t *settings, obs_enco
 	/* Update settings object to v2 encoder configuration */
 	migrate_settings(settings);
 
-	switch (codec) {
-	case CODEC_H264:
-		return obs_encoder_create_rerouted(encoder, texture ? "obs_nvenc_h264_tex" : "obs_nvenc_h264_soft");
-	case CODEC_HEVC:
-		return obs_encoder_create_rerouted(encoder, texture ? "obs_nvenc_hevc_tex" : "obs_nvenc_hevc_soft");
-	}
-
-	return NULL;
+	return nvenc_reroute_to_encoder(encoder, codec, texture);
 }
 
 /* ------------------------------------------------------------------------- */

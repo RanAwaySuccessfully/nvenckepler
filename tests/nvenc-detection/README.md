@@ -51,3 +51,13 @@ bash tests/nvenc-detection/run-hevc.sh /path/to/obs-studio \
 
 Run with both SDKs. These are source-level and mocked API tests; they do not
 replace CMake builds or H.264/HEVC recording on actual hardware.
+
+
+The registration tests link the actual plugin module load/post-load callbacks
+and registration code with a mock OBS registry. They cover both module load
+orders, existing native IDs, partial native codec support, aliases with and
+without the optional FFmpeg IDs, repeated post-load calls, and failed module
+loads. The rerouting tests exercise the real compatibility settings migration
+and shared fallback route to Kepler-owned IDs, independently of native IDs.
+Actual OBS coexistence on a GPU capable of loading both encoders still requires
+hardware validation.

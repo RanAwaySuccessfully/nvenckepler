@@ -15,7 +15,7 @@ flags=(-std=gnu17 -O2 -ffunction-sections -fdata-sections -I"$obs/libobs" -I"$wo
 # Simulate an OBS dependency that defines ENABLE_HEVC even when our option is OFF.
 for enable in 0 1; do
   defs=(-DNVENCKEPLER_ENABLE_HEVC="$enable" -DENABLE_HEVC)
-  for src in nvenc nvenc-compat nvenc-properties nvenc-registration; do
+  for src in nvenc nvenc-compat nvenc-properties nvenc-registration obs-nvenc; do
     "${CC:-cc}" "${flags[@]}" "${defs[@]}" -c "$root/src/$src.c" -o "$work/$src.o"
   done
   for symbol in hevc_nvenc_info hevc_nvenc_soft_info compat_hevc_nvenc_info compat_hevc_nvenc_soft_info hevc_nvenc_defaults hevc_nvenc_properties; do
@@ -31,9 +31,13 @@ for enable in 0 1; do
     alias_defs=()
     if [[ $aliases == 1 ]]; then alias_defs=(-DREGISTER_FFMPEG_IDS); fi
     "${CC:-cc}" "${flags[@]}" "${defs[@]}" "${alias_defs[@]}" \
-      "$root/src/nvenc-registration.c" "$root/tests/nvenc-detection/registration.c" -o "$work/registration"
+      -Wl,--gc-sections "$root/src/nvenc-registration.c" "$root/src/obs-nvenc.c" \
+      "$root/tests/nvenc-detection/registration.c" -o "$work/registration"
     "$work/registration"
   done
+  "${CC:-cc}" "${flags[@]}" "${defs[@]}" -Wl,--gc-sections \
+    "$root/tests/nvenc-detection/reroute.c" -o "$work/reroute"
+  "$work/reroute"
 
   # Exercise the actual module probe and OBS config/process helpers with a fake tester.
   "${CC:-cc}" "${flags[@]}" "${defs[@]}" -Wl,--gc-sections \

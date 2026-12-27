@@ -26,6 +26,12 @@ runtime compatibility beyond the completed validation is implied.
 
 ### Fixed
 
+- Use plugin-owned encoder identifiers and internal fallback routes. Register
+  deprecated legacy IDs only after module loading and only where unclaimed,
+  allowing the built-in OBS NVENC module to retain its own encoders. Existing
+  profiles using IDs owned by the built-in module must explicitly select the
+  Kepler encoder when that is desired.
+
 - Make the HEVC build option effective independently of libobs, register only
   detected and enabled codecs (including compatibility IDs), and verify that
   the selected encoder session supports the requested codec. HEVC recording
