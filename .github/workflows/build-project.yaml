@@ -244,18 +244,21 @@ jobs:
           name: ${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-${{ matrix.os }}-x86_64-${{ needs.check-event.outputs.commitHash }}-dbgsym
           path: ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-x86_64*-dbgsym.ddeb
 
-      - name: Copy portable plugin files 😵‍💫
-        run: |
-          dpkg-deb -x ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-x86_64*.deb ./portable/
-          mkdir -p ./portable/nvenckepler/bin/64bit
-          mv ./portable/usr/lib/x86_64-linux-gnu/obs-plugins/nvenckepler.so ./portable/nvenckepler/bin/64bit/
-          mv ./portable/usr/share/obs/obs-plugins/nvenckepler ./portable/nvenckepler/data
+      - name: Test portable plugin staging
+        run: bash tests/linux-portable/run.sh
 
-      - name: Upload portable plugin 😵‍💫
+      - name: Copy portable plugin files
+        env:
+          BUILD_CONFIGURATION: ${{ needs.check-event.outputs.config }}
+        run: |
+          bash .github/scripts/stage-linux-portable.sh "release/$BUILD_CONFIGURATION" portable/nvenckepler
+
+      - name: Upload portable plugin
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-${{ matrix.os }}-x86_64-portable-${{ needs.check-event.outputs.commitHash }}
-          path: ./portable/nvenckepler/
+          path: ./portable/nvenckepler-portable.tar.xz
+          if-no-files-found: error
 
       - uses: actions/cache/save@v4
         if: github.event_name != 'pull_request' && steps.ccache-cache.outputs.cache-hit != 'true'

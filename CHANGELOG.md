@@ -16,6 +16,10 @@ runtime compatibility beyond the completed validation is implied.
   Windows SDK selection, and isolated OBS dependency source/build/install
   directories. Correct the boolean property accessor in pinned OBS 31.1.1
   without suppressing compiler warnings or changing the downloaded archive.
+- Assemble Linux portable CI artifacts from the installed staging tree in both
+  archive-only and Debian-package workflows, including the executable tester
+  alongside the plugin and its locale resources. Download and extract the inner
+  portable tar.xz archive to preserve Linux executable permissions.
 - Add regression coverage for capability detection, SDK selection, installation
   layouts, encoder options, resource lifetime, synchronization, timestamp
   handling, optional OBS symbols, and sequence headers.
