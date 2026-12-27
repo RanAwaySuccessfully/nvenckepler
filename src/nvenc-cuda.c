@@ -89,8 +89,9 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 void cuda_ctx_free(struct nvenc_data *enc)
 {
 	if (enc->cu_ctx) {
-		cu->cuCtxPopCurrent(NULL);
-		cu->cuCtxDestroy(enc->cu_ctx);
+		/* Destroy handles its own current-context removal. Do not pop
+		 * a context that may belong to another encoder or thread. */
+		cuda_error_check(enc, cu->cuCtxDestroy(enc->cu_ctx), __FUNCTION__, "cuCtxDestroy");
 	}
 }
 
@@ -147,6 +148,7 @@ static bool cuda_surface_init(struct nvenc_data *enc, struct nv_cuda_surface *nv
 	}
 
 	if (NV_FAILED(nv.nvEncRegisterResource(enc->session, &res))) {
+		cuda_error_check(enc, cu->cuArrayDestroy(nvsurf->tex), __FUNCTION__, "cuArrayDestroy");
 		return false;
 	}
 
@@ -174,6 +176,7 @@ bool cuda_init_surfaces(struct nvenc_data *enc)
 	for (uint32_t i = 0; i < enc->buf_count; i++) {
 		struct nv_cuda_surface buf;
 		if (!cuda_surface_init(enc, &buf)) {
+			CU_FAILED(cu->cuCtxPopCurrent(NULL))
 			return false;
 		}
 
@@ -200,11 +203,12 @@ void cuda_free_surfaces(struct nvenc_data *enc)
 	if (!enc->cu_ctx)
 		return;
 
-	cu->cuCtxPushCurrent(enc->cu_ctx);
+	if (!cuda_error_check(enc, cu->cuCtxPushCurrent(enc->cu_ctx), __FUNCTION__, "cuCtxPushCurrent"))
+		return;
 	for (size_t i = 0; i < enc->surfaces.num; i++) {
 		cuda_surface_free(enc, &enc->surfaces.array[i]);
 	}
-	cu->cuCtxPopCurrent(NULL);
+	cuda_error_check(enc, cu->cuCtxPopCurrent(NULL), __FUNCTION__, "cuCtxPopCurrent");
 }
 
 /* ------------------------------------------------------------------------- */
@@ -213,6 +217,7 @@ void cuda_free_surfaces(struct nvenc_data *enc)
 static inline bool copy_frame(struct nvenc_data *enc, struct encoder_frame *frame, struct nv_cuda_surface *surf)
 {
 	bool success = true;
+	bool registered[3] = {false};
 	size_t height = enc->cy;
 	size_t width = enc->cx;
 	CUDA_MEMCPY2D m = {0};
@@ -230,60 +235,66 @@ static inline bool copy_frame(struct nvenc_data *enc, struct encoder_frame *fram
 		 * rather than CUDA doing an internal copy to page-locked
 		 * memory before actually DMA-ing to the GPU. */
 		CU_CHECK(cu->cuMemHostRegister(frame->data[0], frame->linesize[0] * height, 0))
+		registered[0] = true;
 		CU_CHECK(cu->cuMemHostRegister(frame->data[1], frame->linesize[1] * height / 2, 0))
+		registered[1] = true;
 
 		m.srcPitch = frame->linesize[0];
 		m.srcHost = frame->data[0];
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 
 		m.srcPitch = frame->linesize[1];
 		m.srcHost = frame->data[1];
 		m.dstY += height;
 		m.Height /= 2;
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 	} else if (enc->surface_format == NV_ENC_BUFFER_FORMAT_YUV420_10BIT) {
 		CU_CHECK(cu->cuMemHostRegister(frame->data[0], frame->linesize[0] * height, 0))
+		registered[0] = true;
 		CU_CHECK(cu->cuMemHostRegister(frame->data[1], frame->linesize[1] * height / 2, 0))
+		registered[1] = true;
 
 		// P010 lines are double the size (16 bit per pixel)
 		m.WidthInBytes *= 2;
 
 		m.srcPitch = frame->linesize[0];
 		m.srcHost = frame->data[0];
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 
 		m.srcPitch = frame->linesize[1];
 		m.srcHost = frame->data[1];
 		m.dstY += height;
 		m.Height /= 2;
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 	} else { // I444
 		CU_CHECK(cu->cuMemHostRegister(frame->data[0], frame->linesize[0] * height, 0))
+		registered[0] = true;
 		CU_CHECK(cu->cuMemHostRegister(frame->data[1], frame->linesize[1] * height, 0))
+		registered[1] = true;
 		CU_CHECK(cu->cuMemHostRegister(frame->data[2], frame->linesize[2] * height, 0))
+		registered[2] = true;
 
 		m.srcPitch = frame->linesize[0];
 		m.srcHost = frame->data[0];
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 
 		m.srcPitch = frame->linesize[1];
 		m.srcHost = frame->data[1];
 		m.dstY += height;
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 
 		m.srcPitch = frame->linesize[2];
 		m.srcHost = frame->data[2];
 		m.dstY += height;
-		CU_FAILED(cu->cuMemcpy2D(&m))
+		CU_CHECK(cu->cuMemcpy2D(&m))
 	}
 
 unmap:
-	if (frame->data[0])
-		cu->cuMemHostUnregister(frame->data[0]);
-	if (frame->data[1])
-		cu->cuMemHostUnregister(frame->data[1]);
-	if (frame->data[2])
-		cu->cuMemHostUnregister(frame->data[2]);
+	for (size_t i = 0; i < 3; i++) {
+		if (registered[i] &&
+		    !cuda_error_check(enc, cu->cuMemHostUnregister(frame->data[i]), __FUNCTION__, "cuMemHostUnregister"))
+			success = false;
+	}
 
 	CU_FAILED(cu->cuCtxPopCurrent(NULL))
 

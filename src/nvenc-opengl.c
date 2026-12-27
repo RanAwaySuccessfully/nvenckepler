@@ -10,14 +10,15 @@ void cuda_opengl_free(struct nvenc_data *enc)
 	if (!enc->cu_ctx)
 		return;
 
-	cu->cuCtxPushCurrent(enc->cu_ctx);
+	if (!cuda_error_check(enc, cu->cuCtxPushCurrent(enc->cu_ctx), __FUNCTION__, "cuCtxPushCurrent"))
+		return;
 	for (size_t i = 0; i < enc->input_textures.num; i++) {
 		CUgraphicsResource res_y = enc->input_textures.array[i].res_y;
 		CUgraphicsResource res_uv = enc->input_textures.array[i].res_uv;
 		cu->cuGraphicsUnregisterResource(res_y);
 		cu->cuGraphicsUnregisterResource(res_uv);
 	}
-	cu->cuCtxPopCurrent(NULL);
+	cuda_error_check(enc, cu->cuCtxPopCurrent(NULL), __FUNCTION__, "cuCtxPopCurrent");
 }
 
 /* ------------------------------------------------------------------------- */
