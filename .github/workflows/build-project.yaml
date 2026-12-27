@@ -296,6 +296,8 @@ jobs:
 
       - name: Run Windows build and layout regression tests
         run: |
+          cmake -P tests/obs-deps-version/run.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -P tests/windows-presets/run.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -P tests/windows-plugin-layout/run.cmake

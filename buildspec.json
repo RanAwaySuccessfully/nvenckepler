@@ -11,6 +11,9 @@
         },
         "prebuilt": {
             "version": "v0.2.0",
+            "contentVersion": {
+                "windows-x64": "2025.07.11"
+            },
             "baseUrl": "https://github.com/RanAwaySuccessfully/nvenckepler/releases/download",
             "label": "Pre-Built obs-deps",
             "hashes": {

@@ -50,6 +50,22 @@ function(_check_deps_version version)
   return(PROPAGATE found CMAKE_PREFIX_PATH)
 endfunction()
 
+# A repackaged dependency can have a release tag unrelated to its internal VERSION.
+# Check the exact pinned extraction, never an unrelated CMAKE_PREFIX_PATH entry.
+function(_check_packaged_deps_version path expected result)
+  set(matches FALSE)
+  if(EXISTS "${path}/share/obs-deps/VERSION")
+    file(READ "${path}/share/obs-deps/VERSION" actual)
+    string(STRIP "${actual}" actual)
+    string(REPLACE "-" "." actual "${actual}")
+    string(REPLACE "-" "." expected "${expected}")
+    if(actual STREQUAL expected)
+      set(matches TRUE)
+    endif()
+  endif()
+  set(${result} "${matches}" PARENT_SCOPE)
+endfunction()
+
 # _setup_obs_studio: Create obs-studio build project, then build libobs and obs-frontend-api
 function(_setup_obs_studio)
   if(NOT libobs_DIR)
@@ -130,6 +146,12 @@ function(_check_dependencies)
     string(JSON label GET ${data} label)
     string(JSON revision ERROR_VARIABLE error GET ${data} revision ${platform})
 
+    # Optional per-platform internal version; the release tag still selects the asset.
+    string(JSON content_version ERROR_VARIABLE content_version_error GET ${data} contentVersion ${platform})
+    if(content_version_error)
+      set(content_version "")
+    endif()
+
     message(STATUS "Setting up ${label} (${arch})")
 
     set(file "${${dependency}_filename}")
@@ -148,8 +170,7 @@ function(_check_dependencies)
 
     if(EXISTS "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256")
       file(
-        READ
-        "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256"
+        READ "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256"
         OBS_DEPENDENCY_${dependency}_${arch}_HASH
       )
     endif()
@@ -157,7 +178,11 @@ function(_check_dependencies)
     set(skip FALSE)
     if(dependency STREQUAL prebuilt OR dependency STREQUAL qt6)
       if(OBS_DEPENDENCY_${dependency}_${arch}_HASH STREQUAL ${hash})
-        _check_deps_version(${version})
+        if(content_version)
+          _check_packaged_deps_version("${dependencies_dir}/${destination}" "${content_version}" found)
+        else()
+          _check_deps_version(${version})
+        endif()
 
         if(found)
           set(skip TRUE)
@@ -166,6 +191,9 @@ function(_check_dependencies)
     endif()
 
     if(skip)
+      if(content_version)
+        list(APPEND CMAKE_PREFIX_PATH "${dependencies_dir}/${destination}")
+      endif()
       message(STATUS "Setting up ${label} (${arch}) - skipped")
       continue()
     endif()
@@ -199,7 +227,15 @@ function(_check_dependencies)
       continue()
     endif()
 
-    if(NOT OBS_DEPENDENCY_${dependency}_${arch}_HASH STREQUAL ${hash})
+    if(content_version)
+      # On a cache miss, verify even an already downloaded archive before replacing files.
+      file(SHA256 "${dependencies_dir}/${file}" archive_hash)
+      if(NOT archive_hash STREQUAL hash)
+        message(FATAL_ERROR "Invalid SHA256 for ${dependencies_dir}/${file}; remove the archive and retry.")
+      endif()
+      file(REMOVE "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256")
+      file(REMOVE_RECURSE "${dependencies_dir}/${destination}")
+    elseif(NOT OBS_DEPENDENCY_${dependency}_${arch}_HASH STREQUAL ${hash})
       file(REMOVE_RECURSE "${dependencies_dir}/${destination}")
     endif()
 
@@ -209,6 +245,16 @@ function(_check_dependencies)
         file(ARCHIVE_EXTRACT INPUT "${dependencies_dir}/${file}" DESTINATION "${dependencies_dir}")
       else()
         file(ARCHIVE_EXTRACT INPUT "${dependencies_dir}/${file}" DESTINATION "${dependencies_dir}/${destination}")
+      endif()
+    endif()
+
+    if(content_version)
+      _check_packaged_deps_version("${dependencies_dir}/${destination}" "${content_version}" found)
+      if(NOT found)
+        message(
+          FATAL_ERROR
+          "Invalid internal VERSION for ${label} at ${dependencies_dir}/${destination}; expected ${content_version}."
+        )
       endif()
     endif()
 

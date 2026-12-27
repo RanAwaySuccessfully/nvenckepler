@@ -69,6 +69,16 @@ encoder IDs; use Advanced Output to select the Kepler implementation
 explicitly. The optional FFmpeg compatibility IDs retain their existing
 build-option behavior and are also registered only when unclaimed.
 
+### Windows prebuilt dependency version
+
+The Windows prebuilt package is distributed under release tag `v0.2.0`,
+while its internal OBS dependency version is `2025.07.11`. These are separate
+fields in the build specification. The exact pinned extraction is reused
+when its cache marker and internal version match. If the extraction needs
+repair, the cached archive is checked against the pinned SHA-256 before
+re-extracting it. A mismatched archive must be removed before retrying.
+Other platforms keep their existing dependency selection logic.
+
 ### How to build manually
 
 On Linux, make sure you have an appropriate version of `obs-studio` and
@@ -113,9 +123,10 @@ member. This prevents the MSVC C4244/C2220 error without suppressing
 compiler warnings. The downloaded archive is not modified.
 
 Keep personal presets in the ignored `CMakeUserPresets.json` file. To test
-the shared presets and OBS compatibility fix without building OBS, run:
+the shared presets, dependency version handling and OBS compatibility fix without building OBS, run:
 
 ```powershell
+cmake -P tests/obs-deps-version/run.cmake
 cmake -P tests/windows-presets/run.cmake
 ```
 

@@ -26,6 +26,10 @@ runtime compatibility beyond the completed validation is implied.
 
 ### Fixed
 
+- Separate the Windows prebuilt dependency release tag from its internal
+  OBS dependency version. Reuse the pinned extraction only with a matching
+  cache marker and internal version, and validate the archive before repair.
+
 - Use plugin-owned encoder identifiers and internal fallback routes. Register
   deprecated legacy IDs only after module loading and only where unclaimed,
   allowing the built-in OBS NVENC module to retain its own encoders. Existing
