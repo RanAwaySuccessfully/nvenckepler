@@ -80,6 +80,7 @@ target_sources(
     src/nvenc-cuda.c
     src/nvenc-helpers.c
     src/nvenc-helpers.h
+    src/nvenc-texture.c
     src/nvenc-internal.h
     src/nvenc-opts-parser.c
     src/nvenc-properties.c
@@ -90,7 +91,7 @@ target_sources(
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE OBS::libobs OBS::opts-parser FFnvcodec::FFnvcodec $<$<PLATFORM_ID:Linux>:OBS::glad>
+  PRIVATE OBS::libobs OBS::opts-parser FFnvcodec::FFnvcodec $<$<PLATFORM_ID:Linux>:OBS::glad> ${CMAKE_DL_LIBS}
 )
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE $<$<BOOL:${ENABLE_NVENC_FFMPEG_IDS}>:REGISTER_FFMPEG_IDS>)

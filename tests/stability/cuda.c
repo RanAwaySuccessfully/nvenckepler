@@ -101,7 +101,13 @@ bool cuda_error_check(struct nvenc_data *enc, CUresult res, const char *func, co
 	(void)enc; (void)func; (void)call; return res == CUDA_SUCCESS;
 }
 
-bool obs_p010_tex_active(void) { return false; }
+bool nvenc_video_tex_active(const obs_encoder_t *encoder, enum video_format format)
+{
+	(void)encoder;
+	(void)format;
+
+	return false;
+}
 
 static void reset(void)
 {

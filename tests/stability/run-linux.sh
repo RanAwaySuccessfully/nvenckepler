@@ -19,3 +19,17 @@ done
 sed -n '/^bool d3d11_encode(/,$p' "$root/src/nvenc-d3d11.c" >"$work/d3d11-callback.inc"
 "${CC:-cc}" "${flags[@]}" "$root/tests/stability/d3d11.c" -o "$work/d3d11"
 timeout 15s "$work/d3d11"
+# Export only the fake OBS symbols, not the entire test program.
+for variant in modern legacy absent; do
+  modern=0; legacy=0
+  case "$variant" in modern) modern=1; legacy=1;; legacy) legacy=1;; esac
+  "${CC:-cc}" "${flags[@]}" -DTEST_MODERN="$modern" -DTEST_LEGACY="$legacy" \
+    -Wl,--gc-sections,--export-dynamic-symbol=obs_encoder_video_tex_active,--export-dynamic-symbol=obs_nv12_tex_active,--export-dynamic-symbol=obs_p010_tex_active \
+    "$root/tests/stability/texture-api.c" "$root/src/nvenc-texture.c" -pthread -ldl -o "$work/texture-api"
+  timeout 15s "$work/texture-api"
+  # Verify the executable does not require any optional OBS symbol at load time.
+  if nm -u "$work/texture-api" | grep -E 'obs_(encoder_video|nv12|p010)_tex_active'; then
+    echo "Unexpected hard import of optional texture API" >&2
+    exit 1
+  fi
+done

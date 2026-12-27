@@ -28,7 +28,25 @@ static NVENCSTATUS NVENCAPI reconfigure(void *session, NV_ENC_RECONFIGURE_PARAMS
 	updates++;
 	return reject_update ? NV_ENC_ERR_GENERIC : NV_ENC_SUCCESS;
 }
-bool obs_p010_tex_active(void) { return false; }
+static const obs_encoder_t *texture_encoder;
+static bool encoder_p010;
+bool nvenc_video_tex_active(const obs_encoder_t *encoder, enum video_format format)
+{
+	assert(encoder == texture_encoder);
+	return format == VIDEO_FORMAT_P010 && encoder_p010;
+}
+static NVENCSTATUS header_result;
+static uint32_t header_length;
+static unsigned int header_calls, lock_calls;
+static NVENCSTATUS NVENCAPI sequence(void *session, NV_ENC_SEQUENCE_PARAM_PAYLOAD *p)
+{
+	assert(session && p->inBufferSize == NV_MAX_SEQ_HDR_LEN);
+	header_calls++;
+	*p->outSPSPPSPayloadSize = header_length;
+	if (header_length && header_length <= p->inBufferSize)
+		memset(p->spsppsBuffer, 0x42, header_length);
+	return header_result;
+}
 bool obs_encoder_has_roi(const obs_encoder_t *e) { (void)e; return false; }
 uint32_t obs_encoder_get_roi_increment(const obs_encoder_t *e) { (void)e; return 0; }
 void obs_encoder_enum_roi(obs_encoder_t *e, void (*cb)(void *, struct obs_encoder_roi *), void *p)
@@ -42,7 +60,7 @@ static NVENCSTATUS NVENCAPI encode(void *session, NV_ENC_PIC_PARAMS *p)
 static NVENCSTATUS NVENCAPI lock(void *session, NV_ENC_LOCK_BITSTREAM *p)
 {
 	static uint8_t sample = 0x42;
-	assert(session && output_ready);
+	assert(session && output_ready); lock_calls++;
 	p->bitstreamBufferPtr = &sample; p->bitstreamSizeInBytes = 1;
 	p->outputTimeStamp = 20; p->pictureType = NV_ENC_PIC_TYPE_IDR;
 	return NV_ENC_SUCCESS;
@@ -104,6 +122,40 @@ int main(void)
 	assert(received && pkt.dts == 10 && pkt.pts == 20 && enc.dts_list.size == sizeof(int64_t));
 	assert(enc.buffers_queued == 1 && enc.next_bitstream == 2 && pictures == 3);
 	puts("PASS: accepted input and output retain FIFO DTS order");
+	/* Validate header acquisition independently of submission so retries do
+	 * not disturb the queue in the harness. Real OBS stops on false. */
+	nv.nvEncGetSequenceParams = sequence;
+	enc.first_packet = true; enc.output_delay = 1;
+	unsigned int locks_before = lock_calls;
+	header_result = NV_ENC_ERR_GENERIC;
+	assert(!get_encoded_packet(&enc, false));
+	assert(enc.first_packet && !enc.header && lock_calls == locks_before);
+	puts("PASS: failed sequence query leaves first packet pending and does not lock bitstream");
+	header_result = NV_ENC_SUCCESS; header_length = 0;
+	assert(!get_encoded_packet(&enc, false));
+	assert(enc.first_packet && !enc.header && lock_calls == locks_before);
+	puts("PASS: empty sequence header rejected");
+	header_length = NV_MAX_SEQ_HDR_LEN + 1;
+	assert(!get_encoded_packet(&enc, false));
+	assert(enc.first_packet && !enc.header && lock_calls == locks_before);
+	puts("PASS: out-of-range sequence header rejected before buffer read");
+	header_length = NV_MAX_SEQ_HDR_LEN;
+	assert(get_encoded_packet(&enc, false));
+	assert(!enc.first_packet && enc.header_size == NV_MAX_SEQ_HDR_LEN && enc.header[0] == 0x42);
+	assert(lock_calls == locks_before + 1 && header_calls == 4);
+	puts("PASS: valid maximum-sized sequence header accepted");
+	bfree(enc.header); enc.header = NULL; enc.first_packet = true; enc.buffers_queued = 1;
+	header_result = NV_ENC_ERR_GENERIC; unsigned int prior = header_calls;
+	assert(get_encoded_packet(&enc, true));
+	assert(header_calls == prior && enc.first_packet && !enc.buffers_queued);
+	puts("PASS: final drain does not need a sequence header");
+
+	enc.encoder = (obs_encoder_t *)2; texture_encoder = enc.encoder;
+	enc.non_texture = false; encoder_p010 = false;
+	assert(!is_10_bit(&enc)); encoder_p010 = true; assert(is_10_bit(&enc));
+	enc.non_texture = true; enc.in_format = VIDEO_FORMAT_NV12; assert(!is_10_bit(&enc));
+	enc.in_format = VIDEO_FORMAT_P010; assert(is_10_bit(&enc));
+	puts("PASS: format query uses the encoder's own mix; host frames use input format");
 	deque_free(&enc.dts_list); da_free(enc.bitstreams); da_free(enc.surfaces); da_free(enc.packet_data);
 	return 0;
 }

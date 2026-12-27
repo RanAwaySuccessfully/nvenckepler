@@ -73,6 +73,9 @@ int num_encoder_devices(void);
 bool is_codec_supported(enum codec_type codec);
 bool has_broken_split_encoding(void);
 
+/* Use per-encoder texture state when the running OBS exports it. */
+bool nvenc_video_tex_active(const obs_encoder_t *encoder, enum video_format format);
+
 void register_encoders(void);
 void register_compat_encoders(void);
 

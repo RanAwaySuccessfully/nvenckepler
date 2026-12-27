@@ -218,7 +218,8 @@ static inline NV_ENC_MULTI_PASS get_nv_multipass(const char *multipass)
 
 static bool is_10_bit(const struct nvenc_data *enc)
 {
-	return enc->non_texture ? enc->in_format == VIDEO_FORMAT_P010 : obs_p010_tex_active();
+	return enc->non_texture ? enc->in_format == VIDEO_FORMAT_P010
+				: nvenc_video_tex_active(enc->encoder, VIDEO_FORMAT_P010);
 }
 
 static bool configure_lookahead(struct nvenc_data *enc)
@@ -819,7 +820,8 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 		}
 	}
 
-	if (texture && !obs_p010_tex_active() && !obs_nv12_tex_active()) {
+	if (texture && !nvenc_video_tex_active(encoder, VIDEO_FORMAT_P010) &&
+	    !nvenc_video_tex_active(encoder, VIDEO_FORMAT_NV12)) {
 		blog(LOG_INFO, "[obs-nvenc] nv12/p010 not active, falling back to "
 			       "non-texture encoder");
 		goto reroute;
@@ -936,6 +938,28 @@ static bool get_encoded_packet(struct nvenc_data *enc, bool finalize)
 	if (!finalize && enc->buffers_queued < enc->output_delay)
 		return true;
 
+	/* Obtain and validate the header before locking an output buffer.
+	 * The final drain discards packets and does not need a header. */
+	if (!finalize && enc->first_packet) {
+		NV_ENC_SEQUENCE_PARAM_PAYLOAD payload = {0};
+		uint8_t buf[NV_MAX_SEQ_HDR_LEN];
+		uint32_t size = 0;
+		payload.version = NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER;
+		payload.spsppsBuffer = buf;
+		payload.inBufferSize = sizeof(buf);
+		payload.outSPSPPSPayloadSize = &size;
+
+		if (NV_FAILED(nv.nvEncGetSequenceParams(s, &payload)))
+			return false;
+		if (!size || size > sizeof(buf)) {
+			error("Invalid NVENC sequence header size: %u", size);
+			return false;
+		}
+		enc->header = bmemdup(buf, size);
+		enc->header_size = size;
+		enc->first_packet = false;
+	}
+
 	size_t count = finalize ? enc->buffers_queued : 1;
 
 	for (size_t i = 0; i < count; i++) {
@@ -956,22 +980,6 @@ static bool get_encoded_packet(struct nvenc_data *enc, bool finalize)
 
 		if (NV_FAILED(nv.nvEncLockBitstream(s, &lock))) {
 			return false;
-		}
-
-		if (enc->first_packet) {
-			NV_ENC_SEQUENCE_PARAM_PAYLOAD payload = {0};
-			uint8_t buf[256];
-			uint32_t size = 0;
-
-			payload.version = NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER;
-			payload.spsppsBuffer = buf;
-			payload.inBufferSize = sizeof(buf);
-			payload.outSPSPPSPayloadSize = &size;
-
-			nv.nvEncGetSequenceParams(s, &payload);
-			enc->header = bmemdup(buf, size);
-			enc->header_size = size;
-			enc->first_packet = false;
 		}
 
 		da_copy_array(enc->packet_data, lock.bitstreamBufferPtr, lock.bitstreamSizeInBytes);
@@ -1119,7 +1127,7 @@ bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs, void *pi
 	if (enc->non_texture) {
 		params.bufferFmt = enc->surface_format;
 	} else {
-		params.bufferFmt = obs_p010_tex_active() ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+		params.bufferFmt = nvenc_video_tex_active(enc->encoder, VIDEO_FORMAT_P010) ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT
 							 : NV_ENC_BUFFER_FORMAT_NV12;
 	}
 
