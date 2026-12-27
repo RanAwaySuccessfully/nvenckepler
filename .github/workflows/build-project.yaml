@@ -291,11 +291,25 @@ jobs:
           "pluginName=${ProductName}" >> $env:GITHUB_OUTPUT
           "pluginVersion=${ProductVersion}" >> $env:GITHUB_OUTPUT
 
+      - name: Run Windows build and layout regression tests
+        run: |
+          cmake -P tests/windows-presets/run.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -P tests/windows-plugin-layout/run.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
         with:
           target: x64
           config: ${{ needs.check-event.outputs.config }}
+
+      - name: Verify staged Windows plugin
+        env:
+          BUILD_CONFIGURATION: ${{ needs.check-event.outputs.config }}
+        run: |
+          ./tests/windows-plugin-layout/check-staged.ps1 `
+            -StagingRoot "release/$env:BUILD_CONFIGURATION" -Layout legacy
 
       - name: Package Plugin 📀
         uses: ./.github/actions/package-plugin

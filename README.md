@@ -150,6 +150,20 @@ The layout tests do not require OBS or a GPU. Run them with CMake 3.28+:
 cmake -P tests/windows-plugin-layout/run.cmake
 ```
 
+On Windows, verify a real staged package against the source tree without
+loading OBS or accessing the GPU:
+
+```powershell
+./tests/windows-plugin-layout/check-staged.ps1 -StagingRoot staging-modern -Layout modern
+```
+
+Use `-Layout legacy` for a legacy staging directory. The check verifies x64
+PE headers, the plugin DLL version, co-located binaries, and every localization
+file against the source. The Windows CI job runs the preset and layout
+regressions and verifies the actual legacy staging directory before packaging.
+The checks do not certify real GPU encoding.
+
+
 If using a non-Ubuntu based Linux, you can try the same preset as Ubuntu and see if it works. If it doesn't, you'll likely have to tinker around with the CMake settings until it works.
 
 ## Why
