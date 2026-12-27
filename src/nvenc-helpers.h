@@ -8,6 +8,11 @@
 #include <obs-module.h>
 #include <ffnvcodec/nvEncodeAPI.h>
 
+/* Use a plugin-owned definition: libobs may export ENABLE_HEVC independently. */
+#ifndef NVENCKEPLER_ENABLE_HEVC
+#define NVENCKEPLER_ENABLE_HEVC 0
+#endif
+
 #define NVCODEC_CONFIGURED_VERSION ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION)
 
 #if NVENCAPI_MAJOR_VERSION > 12 || NVENCAPI_MINOR_VERSION >= 1

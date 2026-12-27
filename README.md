@@ -34,6 +34,16 @@ combination can encode video. The capability tester still requires an actual
 supported encoder. Use the most recent driver supported by your graphics card
 and operating system whenever possible.
 
+HEVC encoders are enabled at build time by default (`ENABLE_HEVC=ON`) and
+registered only when the capability tester detects HEVC hardware. Kepler and
+first-generation Maxwell NVENC hardware cannot encode HEVC; second-generation
+Maxwell and later supported GPUs may expose it, depending on the device and
+driver. The selected GPU is checked again when an encoder session is created.
+Use `-DENABLE_HEVC=OFF` to build an H.264-only plugin. The tester always reports
+the hardware capabilities, independently of that option. HEVC recording in
+OBS still requires validation on supported hardware; the GTX 660 Ti can only
+validate the H.264 path.
+
 ### How to build manually
 
 On Linux, make sure you have an appropriate version of `obs-studio` and

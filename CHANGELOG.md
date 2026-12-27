@@ -26,6 +26,11 @@ runtime compatibility beyond the completed validation is implied.
 
 ### Fixed
 
+- Make the HEVC build option effective independently of libobs, register only
+  detected and enabled codecs (including compatibility IDs), and verify that
+  the selected encoder session supports the requested codec. HEVC recording
+  still requires validation on capable hardware.
+
 - Detect NVENC support reliably and handle missing, failed or invalid capability
   tester responses; keep the tester beside the plugin.
 - Respect capability-query failures and selected look-ahead and adaptive

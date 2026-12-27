@@ -35,3 +35,19 @@ options with a mocked NVENC API. It checks that failed queries never enable an
 unknown capability, that standard Lookahead/AQ settings override preset flags,
 and that supported, enabled Lookahead preserves its buffering calculation.
 These tests do not measure GPU throughput or audio/video synchronization.
+
+The HEVC regression runner compiles the actual encoder, compatibility,
+properties and registration translation units with HEVC enabled and disabled
+(including a conflicting libobs `ENABLE_HEVC` definition). It exercises the
+actual registration and module-probe code using mock OBS registration and
+synthetic capability results, with and without optional FFmpeg aliases. It
+also tests actual session GUID validation with mocked NVENC entry points,
+including a different GPU that cannot encode the requested codec.
+
+```sh
+bash tests/nvenc-detection/run-hevc.sh /path/to/obs-studio \
+  /path/to/nv-codec-headers/include /path/to/simde /path/to/uthash/src
+```
+
+Run with both SDKs. These are source-level and mocked API tests; they do not
+replace CMake builds or H.264/HEVC recording on actual hardware.

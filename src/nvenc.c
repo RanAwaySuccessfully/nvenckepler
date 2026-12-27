@@ -49,7 +49,7 @@ static const char *h264_nvenc_soft_get_name(void *type_data)
 	return "NVIDIA NVENC H.264 (Kepler Plugin) (Fallback)";
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static const char *hevc_nvenc_get_name(void *type_data)
 {
 	UNUSED_PARAMETER(type_data);
@@ -149,6 +149,40 @@ static bool init_session(struct nvenc_data *enc)
 		return false;
 	}
 	return true;
+}
+
+/* Probe the actual session, not the union of capabilities from all GPUs. */
+static bool session_supports_codec(struct nvenc_data *enc)
+{
+	uint32_t count = 0;
+	if (NV_FAILED(nv.nvEncGetEncodeGUIDCount(enc->session, &count)))
+		return false;
+
+	size_t bytes = (size_t)count * sizeof(GUID);
+	if (!count || bytes / sizeof(GUID) != count) {
+		NV_FAIL("No valid codec list returned by the selected GPU");
+		return false;
+	}
+
+	GUID *guids = bmalloc(bytes);
+	uint32_t returned = 0;
+	bool supported = false;
+
+	if (!NV_FAILED(nv.nvEncGetEncodeGUIDs(enc->session, guids, count, &returned))) {
+		if (returned <= count) {
+			for (uint32_t i = 0; i < returned; i++) {
+				if (memcmp(&guids[i], &enc->codec_guid, sizeof(GUID)) == 0) {
+					supported = true;
+					break;
+				}
+			}
+		}
+		if (!supported)
+			NV_FAIL("Selected GPU does not support %s encoding", get_codec_name(enc->codec));
+	}
+
+	bfree(guids);
+	return supported;
 }
 
 static void initialize_params(struct nvenc_data *enc, const GUID *nv_preset, NV_ENC_TUNING_INFO nv_tuning,
@@ -761,6 +795,9 @@ static void *nvenc_create_internal(enum codec_type codec, obs_data_t *settings, 
 	if (!init_session(enc)) {
 		goto fail;
 	}
+	if (!session_supports_codec(enc)) {
+		goto fail;
+	}
 	if (!init_encoder(enc, codec, settings, encoder)) {
 		goto fail;
 	}
@@ -854,7 +891,7 @@ static void *h264_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
 	return nvenc_create_base(CODEC_H264, settings, encoder, true);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void *hevc_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
 {
 	return nvenc_create_base(CODEC_HEVC, settings, encoder, true);
@@ -866,7 +903,7 @@ static void *h264_nvenc_soft_create(obs_data_t *settings, obs_encoder_t *encoder
 	return nvenc_create_base(CODEC_H264, settings, encoder, false);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void *hevc_nvenc_soft_create(obs_data_t *settings, obs_encoder_t *encoder)
 {
 	return nvenc_create_base(CODEC_HEVC, settings, encoder, false);
@@ -1232,7 +1269,7 @@ struct obs_encoder_info h264_nvenc_info = {
 	.get_sei_data = nvenc_sei_data,
 };
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info hevc_nvenc_info = {
 	.id = "obs_nvenc_hevc_tex",
 	.codec = "hevc",
@@ -1271,7 +1308,7 @@ struct obs_encoder_info h264_nvenc_soft_info = {
 	.get_video_info = nvenc_soft_video_info,
 };
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info hevc_nvenc_soft_info = {
 	.id = "obs_nvenc_hevc_soft",
 	.codec = "hevc",
@@ -1289,13 +1326,3 @@ struct obs_encoder_info hevc_nvenc_soft_info = {
 	.get_video_info = nvenc_soft_video_info,
 };
 #endif
-
-void register_encoders(void)
-{
-	obs_register_encoder(&h264_nvenc_info);
-	obs_register_encoder(&h264_nvenc_soft_info);
-#ifdef ENABLE_HEVC
-	obs_register_encoder(&hevc_nvenc_info);
-	obs_register_encoder(&hevc_nvenc_soft_info);
-#endif
-}

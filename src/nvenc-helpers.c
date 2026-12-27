@@ -357,10 +357,16 @@ static bool nvenc_check(void)
 	const char *cuda_ver = config_get_string(config, "general", "cuda_ver");
 	const char *driver_ver = config_get_string(config, "general", "driver_ver");
 	int devices = (int)config_get_int(config, "general", "nvenc_devices");
-	if (!nvenc_ver || !cuda_ver || !driver_ver || devices <= 0 ||
-	    (!config_get_bool(config, "h264", "codec_supported") &&
-	     !config_get_bool(config, "hevc", "codec_supported"))) {
+	bool has_enabled_codec = config_get_bool(config, "h264", "codec_supported");
+#if NVENCKEPLER_ENABLE_HEVC
+	has_enabled_codec |= config_get_bool(config, "hevc", "codec_supported");
+#endif
+	if (!nvenc_ver || !cuda_ver || !driver_ver || devices <= 0) {
 		blog(LOG_WARNING, "[NVENC] Incomplete NVENC test results");
+		goto fail;
+	}
+	if (!has_enabled_codec) {
+		blog(LOG_WARNING, "[NVENC] No detected codec is enabled in this plugin build");
 		goto fail;
 	}
 
@@ -391,6 +397,10 @@ bool nvenc_supported(void)
 {
 	bool success;
 
+	/* A failed or repeated probe must not retain capabilities from an old probe. */
+	memset(encoder_capabilities, 0, sizeof(encoder_capabilities));
+	memset(codec_supported, 0, sizeof(codec_supported));
+	num_devices = 0;
 	profile_start(nvenc_check_name);
 	success = load_nvenc_lib() && nvenc_check();
 	profile_end(nvenc_check_name);

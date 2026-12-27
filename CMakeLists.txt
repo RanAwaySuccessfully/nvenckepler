@@ -84,6 +84,7 @@ target_sources(
     src/nvenc-internal.h
     src/nvenc-opts-parser.c
     src/nvenc-properties.c
+    src/nvenc-registration.c
     src/nvenc.c
     src/obs-nvenc.c
     src/obs-nvenc.h
@@ -94,4 +95,7 @@ target_link_libraries(
   PRIVATE OBS::libobs OBS::opts-parser FFnvcodec::FFnvcodec $<$<PLATFORM_ID:Linux>:OBS::glad> ${CMAKE_DL_LIBS}
 )
 
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE $<$<BOOL:${ENABLE_NVENC_FFMPEG_IDS}>:REGISTER_FFMPEG_IDS>)
+target_compile_definitions(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE NVENCKEPLER_ENABLE_HEVC=$<BOOL:${ENABLE_HEVC}> $<$<BOOL:${ENABLE_NVENC_FFMPEG_IDS}>:REGISTER_FFMPEG_IDS>
+)

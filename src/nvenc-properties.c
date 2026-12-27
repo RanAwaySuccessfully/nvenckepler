@@ -66,7 +66,7 @@ void h264_nvenc_defaults(obs_data_t *settings)
 	nvenc_defaults_base(CODEC_H264, settings);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 void hevc_nvenc_defaults(obs_data_t *settings)
 {
 	nvenc_defaults_base(CODEC_HEVC, settings);
@@ -241,7 +241,7 @@ obs_properties_t *h264_nvenc_properties(void *unused)
 	return nvenc_properties_internal(CODEC_H264);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 obs_properties_t *hevc_nvenc_properties(void *unused)
 {
 	UNUSED_PARAMETER(unused);

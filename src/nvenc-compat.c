@@ -50,7 +50,7 @@ static const char *h264_nvenc_get_name(void *type_data)
 	return "NVIDIA NVENC H.264 (Kepler Plugin)";
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static const char *hevc_nvenc_get_name(void *type_data)
 {
 	UNUSED_PARAMETER(type_data);
@@ -69,7 +69,7 @@ static void *h264_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
 	return nvenc_reroute(CODEC_H264, settings, encoder, true);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void *hevc_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
 {
 	return nvenc_reroute(CODEC_HEVC, settings, encoder, true);
@@ -81,7 +81,7 @@ static void *h264_nvenc_soft_create(obs_data_t *settings, obs_encoder_t *encoder
 	return nvenc_reroute(CODEC_H264, settings, encoder, false);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void *hevc_nvenc_soft_create(obs_data_t *settings, obs_encoder_t *encoder)
 {
 	return nvenc_reroute(CODEC_HEVC, settings, encoder, false);
@@ -111,7 +111,7 @@ static void h264_nvenc_defaults(obs_data_t *settings)
 	nvenc_defaults_base(CODEC_H264, settings);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void hevc_nvenc_defaults(obs_data_t *settings)
 {
 	nvenc_defaults_base(CODEC_HEVC, settings);
@@ -230,7 +230,7 @@ static obs_properties_t *h264_nvenc_properties(void *unused)
 	return nvenc_properties_internal(CODEC_H264);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static obs_properties_t *hevc_nvenc_properties(void *unused)
 {
 	UNUSED_PARAMETER(unused);
@@ -284,7 +284,7 @@ struct obs_encoder_info compat_h264_nvenc_info = {
 	.get_properties = h264_nvenc_properties,
 };
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info compat_hevc_nvenc_info = {
 	.id = "jim_hevc_nvenc",
 	.codec = "hevc",
@@ -324,7 +324,7 @@ struct obs_encoder_info compat_h264_nvenc_soft_info = {
 	.get_properties = h264_nvenc_properties,
 };
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info compat_hevc_nvenc_soft_info = {
 	.id = "obs_nvenc_hevc_cuda",
 	.codec = "hevc",
@@ -338,22 +338,3 @@ struct obs_encoder_info compat_hevc_nvenc_soft_info = {
 	.get_properties = hevc_nvenc_properties,
 };
 #endif
-
-void register_compat_encoders(void)
-{
-	obs_register_encoder(&compat_h264_nvenc_info);
-	obs_register_encoder(&compat_h264_nvenc_soft_info);
-#ifdef ENABLE_HEVC
-	obs_register_encoder(&compat_hevc_nvenc_info);
-	obs_register_encoder(&compat_hevc_nvenc_soft_info);
-#endif
-
-#ifdef REGISTER_FFMPEG_IDS
-	compat_h264_nvenc_soft_info.id = "ffmpeg_nvenc";
-	obs_register_encoder(&compat_h264_nvenc_soft_info);
-#ifdef ENABLE_HEVC
-	compat_hevc_nvenc_soft_info.id = "ffmpeg_hevc_nvenc";
-	obs_register_encoder(&compat_hevc_nvenc_soft_info);
-#endif
-#endif
-}
