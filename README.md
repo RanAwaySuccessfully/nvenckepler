@@ -12,7 +12,10 @@ The plugin runs a separate NVENC capability tester during initialization. Keep t
 
 ## How to install
 
-Grab the **most recent release from the [Releases section](https://github.com/RanAwaySuccessfully/nvenckepler/releases)** and download the one appropriate for your platform.
+Download the most recent published release appropriate for your platform from
+[the original project](https://github.com/RanAwaySuccessfully/nvenckepler/releases)
+or, for this fork, [its releases](https://github.com/fabianosrc/nvenckepler/releases).
+The 0.4.0 release is in preparation; see the changelog for validation status.
 
 **Windows:** this project targets OBS Studio 31+ on x64 Windows. The OBS
 project discontinued 32-bit builds with OBS Studio 28; a 32-bit plugin
@@ -208,6 +211,42 @@ PE headers, the plugin DLL version, co-located binaries, and every localization
 file against the source. The Windows CI job runs the preset and layout
 regressions and verifies the actual legacy staging directory before packaging.
 The checks do not certify real GPU encoding.
+
+### Release packaging (Windows x64 and Ubuntu 24.04 x86_64)
+
+The Windows CI packages a single verified RelWithDebInfo staging tree into
+two ZIP files: `*-windows-x64-legacy.zip` for OBS 31/32 and
+`*-windows-x64-modern.zip` for OBS 33+. Both contain the same DLL, tester
+and PDB, resources and license. Extract the `nvenckepler` directory from
+only one ZIP into the plugin location described above. Keep the layouts
+separate and do not install both.
+
+Ubuntu artifacts include the Debian package, portable tar.xz and source
+tar.xz (debug symbols when produced). The draft also includes the original
+license and `SHA256SUMS.txt`. On Linux verify the downloaded files with
+`sha256sum -c SHA256SUMS.txt`; on Windows use `Get-FileHash -Algorithm SHA256`
+and compare with the corresponding manifest entry.
+
+The release workflow requires the tag's version to match `buildspec.json`,
+checks the expected assets and does not publish automatically (draft only).
+The offline packaging tests require Python 3.11+:
+
+```sh
+python -B -m unittest discover -s tests/release-assets -v
+# On Debian/Ubuntu only (requires dpkg-deb):
+bash tests/release-assets/run-deb.sh
+bash tests/release-assets/run-integration.sh
+```
+
+To package an existing clean legacy RelWithDebInfo staging tree locally,
+use a new output directory:
+
+```powershell
+python .github/scripts/release_assets.py package-windows staging-legacy packages
+```
+
+Use the staged-package PowerShell check before packaging. The ZIPs are
+derived without rebuilding or modifying the staged binaries.
 
 
 If using a non-Ubuntu based Linux, you can try the same preset as Ubuntu and see if it works. If it doesn't, you'll likely have to tinker around with the CMake settings until it works.

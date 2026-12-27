@@ -23,6 +23,7 @@ check_package() {
     cmp "$bin/nvenckepler-test" "$destination/bin/64bit/nvenckepler-test"
     test -x "$destination/bin/64bit/nvenckepler-test"
     diff -r "$data" "$destination/data"
+    cmp "$root/LICENSE" "$destination/LICENSE"
     local restored
     restored=$(mktemp -d "$work/restored.XXXXXX")
     tar -xJf "${destination}-portable.tar.xz" -C "$restored"
@@ -31,6 +32,7 @@ check_package() {
     cmp "$bin/nvenckepler-test" "$package/bin/64bit/nvenckepler-test"
     test -x "$package/bin/64bit/nvenckepler-test"
     diff -r "$data" "$package/data"
+    cmp "$root/LICENSE" "$package/LICENSE"
     echo "PASS: archive round-trip preserves binaries, tester permissions and locales"
     # The staging tree must remain available for package/archive creation.
     test -f "$bin/nvenckepler.so"

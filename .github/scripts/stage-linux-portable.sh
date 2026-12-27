@@ -8,6 +8,7 @@ if [[ $# -ne 2 ]]; then
     exit 2
 fi
 
+root=$(cd "$(dirname "$0")/../.." && pwd)
 staging=$1
 destination=$2
 archive="${destination}-portable.tar.xz"
@@ -39,6 +40,7 @@ fi
 mkdir -p "$destination/bin/64bit"
 cp -a "$bin/nvenckepler.so" "$bin/nvenckepler-test" "$destination/bin/64bit/"
 cp -a "$data" "$destination/data"
+cp "$root/LICENSE" "$destination/LICENSE"
 # GitHub's ZIP artifact upload does not retain executable permissions.
 tar -C "$(dirname "$destination")" -cJf "$archive" "$(basename "$destination")"
 echo "PASS: portable Linux plugin and executable tester staged together with resources and archived"

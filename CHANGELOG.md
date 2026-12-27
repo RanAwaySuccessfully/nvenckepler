@@ -26,6 +26,13 @@ runtime compatibility beyond the completed validation is implied.
 
 ### Fixed
 
+- Validate release tags against the build specification, require both Windows
+  layouts and Ubuntu source, Debian and portable assets, and attach a
+  SHA-256 manifest. Prevent a draft from being created with missing assets.
+- Produce separate Windows legacy and modern ZIPs from one verified x64
+  RelWithDebInfo build, including identical plugin, tester and PDB.
+  Include the license in Windows ZIPs, Linux portable and Debian packages.
+
 - Separate the Windows prebuilt dependency release tag from its internal
   OBS dependency version. Reuse the pinned extraction only with a matching
   cache marker and internal version, and validate the archive before repair.
@@ -67,15 +74,17 @@ runtime compatibility beyond the completed validation is implied.
 
 ### Validation status
 
-- Before this release-preparation change, the Windows x64 build using Visual
-  Studio 2026, OBS 31.1.1 build dependencies and NVENC API 11.0 configured,
-  compiled and staged successfully. The tester detected a GeForce GTX 660 Ti
-  with driver 456.71 (H.264 supported; exit code 0).
-- The Linux-hosted mock/regression suites passed with API 11.0 and API 11.1
-  headers. These tests do not replace real OBS recording or streaming tests.
-- Rebuild, CI verification, runtime OBS validation, and final release packaging
-  are pending. No claim is made that untested driver versions or platforms
-  have been homologated.
+- Windows x64, Visual Studio 2026, GTX 660 Ti and OBS 33.0.3: H.264 detection
+  and recording tested with the API 11.0 build on drivers 456.71 and 475.14
+  (driver NVENC API 11.0 and 11.1 respectively). Both the legacy alias and
+  the new Kepler encoder ID recorded successfully on this hardware.
+- Linux-hosted mock/regression suites passed with API 11.0 and API 11.1
+  headers. Linux CI builds passed; real Linux GPU recording is not homologated.
+- HEVC recording, a build targeting API 11.1 on real hardware, and
+  simultaneous coexistence with the official NVENC module on a compatible
+  GPU still require physical validation. macOS and Windows x86/ARM64 are
+  not release targets.
+- Final clean build, packaging and review of the release draft remain pending.
 
 ### Credits
 
