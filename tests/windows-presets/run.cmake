@@ -1,0 +1,126 @@
+# Host-independent regression checks; no OBS, compiler, GPU or network required.
+cmake_minimum_required(VERSION 3.28...3.30)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/windows/obs-build.cmake")
+
+if(DEFINED TEST_BAD_SOURCE)
+  _fix_windows_obs_bool("${TEST_BAD_SOURCE}" "31.1.1")
+  return()
+endif()
+if(DEFINED TEST_BAD_ARCHIVE)
+  _prepare_windows_obs_source("${TEST_BAD_ARCHIVE}" "not-the-sha256" "${TEST_BAD_DEST}" "31.1.1")
+  return()
+endif()
+
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../CMakePresets.json" presets)
+function(check_preset category name key expected)
+  string(JSON count LENGTH "${presets}" "${category}")
+  math(EXPR last "${count} - 1")
+  foreach(i RANGE 0 ${last})
+    string(JSON found GET "${presets}" "${category}" ${i} name)
+    if(found STREQUAL name)
+      string(JSON actual GET "${presets}" "${category}" ${i} "${key}")
+      if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "${name}/${key}: expected '${expected}', got '${actual}'")
+      endif()
+      return()
+    endif()
+  endforeach()
+  message(FATAL_ERROR "Missing preset: ${name}")
+endfunction()
+
+check_preset(configurePresets windows-x64 generator "Visual Studio 17 2022")
+check_preset(configurePresets windows-x64 architecture x64)
+check_preset(configurePresets windows-x64 binaryDir [=[${sourceDir}/build_x64]=])
+check_preset(configurePresets windows-vs2026-x64 generator "Visual Studio 18 2026")
+check_preset(configurePresets windows-vs2026-x64 binaryDir [=[${sourceDir}/build_x64_vs18]=])
+check_preset(buildPresets windows-vs2026-x64 configurePreset windows-vs2026-x64)
+check_preset(buildPresets windows-vs2026-x64 configuration RelWithDebInfo)
+check_preset(buildPresets windows-ci-x64 configurePreset windows-ci-x64)
+message(STATUS "PASS: distinct Windows presets and preserved CI preset")
+
+set(CMAKE_GENERATOR "Visual Studio 18 2026")
+set(CMAKE_GENERATOR_PLATFORM x64)
+set(CMAKE_VS_PLATFORM_NAME x64)
+set(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION 10.0.28000.0)
+set(CMAKE_GENERATOR_TOOLSET "v145,host=x64")
+set(CMAKE_GENERATOR_INSTANCE "C:/Program Files/Microsoft Visual Studio/18/Community")
+_windows_obs_generator_args(args)
+set(expected -G "Visual Studio 18 2026" -A "x64,version=10.0.28000.0"
+  -T "v145,host=x64" "-DCMAKE_GENERATOR_INSTANCE:INTERNAL=${CMAKE_GENERATOR_INSTANCE}")
+if(NOT args STREQUAL expected)
+  message(FATAL_ERROR "Unexpected nested generator arguments: ${args}")
+endif()
+set(CMAKE_GENERATOR "Visual Studio 17 2022")
+set(CMAKE_GENERATOR_PLATFORM "x64,version=10.0.22621.0")
+unset(CMAKE_GENERATOR_TOOLSET)
+unset(CMAKE_GENERATOR_INSTANCE)
+_windows_obs_generator_args(args)
+set(expected -G "Visual Studio 17 2022" -A "x64,version=10.0.22621.0")
+if(NOT args STREQUAL expected)
+  message(FATAL_ERROR "Explicit SDK or generator not preserved: ${args}")
+endif()
+message(STATUS "PASS: nested generator, selected SDK, toolset and instance")
+
+string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef test_id)
+set(work "${CMAKE_CURRENT_BINARY_DIR}/build_windows_presets_tests/${test_id}")
+set(fixture "${work}/fixture/obs-studio-31.1.1")
+file(MAKE_DIRECTORY "${fixture}/libobs")
+file(WRITE "${fixture}/CMakeLists.txt" "# source fixture\n")
+set(original [=[double other(void) { return data->items.array[idx].d; }
+bool obs_property_list_item_bool(obs_property_t *p, size_t idx)
+{
+	struct list_data *data = get_list_fmt_data(p, OBS_COMBO_FORMAT_BOOL);
+	return (data && idx < data->items.num) ? data->items.array[idx].d : false;
+}
+]=])
+string(REPLACE "array[idx].d : false;" "array[idx].b : false;" corrected "${original}")
+file(WRITE "${fixture}/libobs/obs-properties.c" "${original}")
+set(archive "${work}/31.1.1.zip")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip obs-studio-31.1.1
+  WORKING_DIRECTORY "${work}/fixture"
+  COMMAND_ERROR_IS_FATAL ANY
+)
+file(SHA256 "${archive}" hash)
+foreach(preset vs17 vs18)
+  set(source "${work}/${preset}/obs-studio-31.1.1")
+  _prepare_windows_obs_source("${archive}" "${hash}" "${source}" "31.1.1")
+  file(READ "${source}/libobs/obs-properties.c" actual)
+  if(NOT actual STREQUAL corrected)
+    message(FATAL_ERROR "Incorrect or overly broad boolean source fix")
+  endif()
+  file(WRITE "${source}/build_x86-sentinel" "${preset}")
+  file(SHA256 "${source}/libobs/obs-properties.c" before)
+  _prepare_windows_obs_source("${archive}" "${hash}" "${source}" "31.1.1")
+  file(SHA256 "${source}/libobs/obs-properties.c" after)
+  if(NOT before STREQUAL after OR NOT EXISTS "${source}/build_x86-sentinel")
+    message(FATAL_ERROR "Repeated configure modified or replaced existing source")
+  endif()
+endforeach()
+file(READ "${work}/vs17/obs-studio-31.1.1/build_x86-sentinel" first)
+file(READ "${work}/vs18/obs-studio-31.1.1/build_x86-sentinel" second)
+file(SHA256 "${archive}" archive_after)
+if(NOT first STREQUAL "vs17" OR NOT second STREQUAL "vs18" OR NOT hash STREQUAL archive_after)
+  message(FATAL_ERROR "OBS source directories or source archive were not isolated")
+endif()
+message(STATUS "PASS: separate source trees, exact correction, idempotence, unchanged archive")
+
+file(WRITE "${fixture}/libobs/obs-properties.c" "unexpected implementation")
+_fix_windows_obs_bool("${fixture}" "31.1.2")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" "-DTEST_BAD_SOURCE=${fixture}" -P "${CMAKE_CURRENT_LIST_FILE}"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
+)
+if(result EQUAL 0 OR NOT error MATCHES "Unexpected OBS 31.1.1 boolean property implementation")
+  message(FATAL_ERROR "Unexpected source was not rejected: ${output}${error}")
+endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" "-DTEST_BAD_ARCHIVE=${archive}" "-DTEST_BAD_DEST=${work}/bad/obs-studio-31.1.1"
+    -P "${CMAKE_CURRENT_LIST_FILE}"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
+)
+if(result EQUAL 0 OR NOT error MATCHES "OBS source archive checksum mismatch")
+  message(FATAL_ERROR "Unexpected archive was not rejected: ${output}${error}")
+endif()
+message(STATUS "PASS: version guard, unexpected source and invalid checksum rejection")
+file(REMOVE_RECURSE "${work}")

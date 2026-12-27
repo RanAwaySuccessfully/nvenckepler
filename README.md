@@ -28,13 +28,52 @@ and operating system whenever possible.
 
 ### How to build manually
 
-Make sure you have an appropriate version of `obs-studio` and `libobs` installed.
-
-Run the following commands. Change `ubuntu-x86_64` to `windows-x64` if making a windows build.
+On Linux, make sure you have an appropriate version of `obs-studio` and
+`libobs` installed. Run the following commands:
 
 ```
 cmake --preset ubuntu-x86_64
 cmake --build --preset ubuntu-x86_64
+```
+
+#### Windows build presets
+
+Install the Desktop development with C++ workload, a Windows SDK, Git and
+CMake. The project builds the pinned OBS dependency during configuration.
+
+| Configure/build preset | Visual Studio | CMake minimum | Build directory |
+| --- | --- | --- | --- |
+| `windows-x64` | 2022 (17) | 3.28 | `build_x64` |
+| `windows-vs2026-x64` | 2026 (18) | 4.2 | `build_x64_vs18` |
+
+Both presets select an installed Windows SDK automatically. The existing
+`windows-ci-x64` preset still inherits the Visual Studio 2022 configuration
+and uses the same CI build directory.
+
+```powershell
+cmake --preset windows-vs2026-x64
+cmake --build --preset windows-vs2026-x64
+cmake --install build_x64_vs18 --config RelWithDebInfo --prefix staging
+```
+
+For Visual Studio 2022, substitute `windows-x64` and `build_x64`.
+Use a fresh build directory when migrating an old cache or changing toolchains.
+The OBS source archive and main prebuilt dependency downloads remain in
+`.deps`, but OBS sources, nested builds (including OBS's x86 helper
+configuration), and development packages are isolated in each preset's
+build directory. OBS may download its own dependencies separately on the
+first configuration of each preset. Allow additional time and disk space.
+
+For the pinned OBS 31.1.1 source, configuration corrects the boolean
+property accessor to read the boolean union member rather than the double
+member. This prevents the MSVC C4244/C2220 error without suppressing
+compiler warnings. The downloaded archive is not modified.
+
+Keep personal presets in the ignored `CMakeUserPresets.json` file. To test
+the shared presets and OBS compatibility fix without building OBS, run:
+
+```powershell
+cmake -P tests/windows-presets/run.cmake
 ```
 
 The default build uses NVENC API 11.0 (nv-codec-headers n11.0.10.3).
@@ -58,7 +97,7 @@ cmake --install build_x86_64 --prefix staging
 ```
 
 ```powershell
-# Windows
+# Windows (Visual Studio 2022; use build_x64_vs18 for 2026)
 cmake --install build_x64 --config RelWithDebInfo --prefix staging
 ```
 
@@ -86,6 +125,7 @@ cmake --build --preset windows-x64
 cmake --install build_x64 --config RelWithDebInfo --prefix staging-modern
 ```
 
+For Visual Studio 2026, substitute the preset and build directory as above.
 Use a fresh staging directory when changing layouts; CMake does not remove
 files installed by a previous layout. Close OBS and replace the previous
 nvenckepler installation (back it up outside the plugin search paths) rather
