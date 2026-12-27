@@ -8,7 +8,7 @@ If you want to use NVENC on OBS Studio 31 and above on an older Nvidia graphics 
 
 This plugin has been adapted to use the [official plugin template](https://github.com/obsproject/obs-plugintemplate), but it is very much a non-official plugin.
 
-**NOTE:** Currently, NVENC detection is non-functional, so the option to select NVENC as an encoder will always show up regardless of proper hardware support. This should be fixed in a future release.
+The plugin runs a separate NVENC capability tester during initialization. Keep the tester executable and the plugin library in the same directory. If the tester cannot run or does not detect a supported encoder, the plugin will not load.
 
 ## How to install
 
@@ -27,7 +27,19 @@ cmake --preset ubuntu-x86_64
 cmake --build --preset ubuntu-x86_64
 ```
 
-Once the commands finish, open the `build_x86_64` folder to see nvenckepler.so or nvenckepler.dll there.
+Once the commands finish, install the build into a staging directory using the commands below for your platform. Keep the generated directory structure intact when installing the plugin in OBS.
+
+```sh
+# Linux
+cmake --install build_x86_64 --prefix staging
+```
+
+```powershell
+# Windows
+cmake --install build_x64 --config RelWithDebInfo --prefix staging
+```
+
+On Linux, `nvenckepler-test` is installed beside `nvenckepler.so` under the OBS plugins library directory. On Windows, `nvenckepler-test.exe` is installed beside `nvenckepler.dll` in `nvenckepler/bin/64bit`.
 
 If using a non-Ubuntu based Linux, you can try the same preset as Ubuntu and see if it works. If it doesn't, you'll likely have to tinker around with the CMake settings until it works.
 

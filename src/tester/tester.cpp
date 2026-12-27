@@ -118,10 +118,8 @@ struct NVML {
 
 	bool Init()
 	{
-		if (!load_nvml_lib()) {
-			printf("reason=nvml_lib\n");
+		if (!load_nvml_lib())
 			return false;
-		}
 
 		init = (NVML_INIT_V2)load_nvml_func("nvmlInit_v2");
 		shutdown = (NVML_SHUTDOWN)load_nvml_func("nvmlShutdown");
@@ -136,17 +134,8 @@ struct NVML {
 		getEncoderCapacity = (NVML_GET_ENCODER_CAPACITY)load_nvml_func("nvmlDeviceGetEncoderCapacity");
 		getEncoderUtilisation = (NVML_GET_ENCODER_UTILISATION)load_nvml_func("nvmlDeviceGetEncoderUtilization");
 
-		if (!init || !shutdown || !getDriverVersion || !getDeviceHandleByPCIBusId || !getDeviceUUID ||
-		    !getDeviceName || !getDevicePCIeGen || !getDevicePCIeWidth || !getEncoderSessions ||
-		    !getEncoderCapacity || !getEncoderUtilisation) {
+		if (!init || !shutdown || init() != NVML_SUCCESS)
 			return false;
-		}
-
-		nvmlReturn_t res = init();
-		if (res != 0) {
-			printf("reason=nvml_init_%d\n", res);
-			return false;
-		}
 
 		initialised = true;
 		return true;
@@ -178,11 +167,15 @@ private:
 };
 
 struct CUDACtx {
-	CUcontext ctx;
+	CUcontext ctx = nullptr;
 
 	CUDACtx() = default;
 
-	~CUDACtx() { cu->cuCtxDestroy(ctx); }
+	~CUDACtx()
+	{
+		if (ctx)
+			cu->cuCtxDestroy(ctx);
+	}
 
 	bool Init(int adapter_idx)
 	{
@@ -190,17 +183,20 @@ struct CUDACtx {
 		if (cu->cuDeviceGet(&dev, adapter_idx) != CUDA_SUCCESS)
 			return false;
 
-		return cu->cuCtxCreate(&ctx, 0, dev) == CUDA_SUCCESS;
+		CUcontext created = nullptr;
+		if (cu->cuCtxCreate(&created, 0, dev) != CUDA_SUCCESS)
+			return false;
+		ctx = created;
+		return true;
 	}
 
 	string GetPCIBusId()
 	{
 		CUdevice dev;
-		string bus_id;
-		bus_id.resize(16);
-
-		cu->cuCtxGetDevice(&dev);
-		cu->cuDeviceGetPCIBusId(bus_id.data(), (int)bus_id.capacity(), dev);
+		char bus_id[16] = {};
+		if (!cu->cuDeviceGetPCIBusId || cu->cuCtxGetDevice(&dev) != CUDA_SUCCESS ||
+		    cu->cuDeviceGetPCIBusId(bus_id, sizeof(bus_id), dev) != CUDA_SUCCESS)
+			return {};
 		return bus_id;
 	}
 
@@ -210,8 +206,13 @@ struct CUDACtx {
 		CUuuid uuid;
 		string uuid_str;
 
-		cu->cuCtxGetDevice(&dev);
-		cu->cuDeviceGetUuid_v2(&uuid, dev);
+		if (cu->cuCtxGetDevice(&dev) != CUDA_SUCCESS)
+			return {};
+
+		/* Older driver versions may only export cuDeviceGetUuid. */
+		auto get_uuid = cu->cuDeviceGetUuid_v2 ? cu->cuDeviceGetUuid_v2 : cu->cuDeviceGetUuid;
+		if (!get_uuid || get_uuid(&uuid, dev) != CUDA_SUCCESS)
+			return {};
 
 		uuid_str.resize(32);
 		for (size_t idx = 0; idx < 16; idx++) {
@@ -227,7 +228,11 @@ struct NVSession {
 
 	NVSession() = default;
 
-	~NVSession() { nv.nvEncDestroyEncoder(ptr); }
+	~NVSession()
+	{
+		if (ptr)
+			nv.nvEncDestroyEncoder(ptr);
+	}
 
 	bool OpenSession(const CUDACtx &ctx)
 	{
@@ -237,7 +242,11 @@ struct NVSession {
 		params.device = ctx.ctx;
 		params.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
 
-		return nv.nvEncOpenEncodeSessionEx(&params, &ptr) == NV_ENC_SUCCESS;
+		void *session = nullptr;
+		if (nv.nvEncOpenEncodeSessionEx(&params, &session) != NV_ENC_SUCCESS)
+			return false;
+		ptr = session;
+		return true;
 	}
 };
 
@@ -273,7 +282,7 @@ static bool init_cuda()
 	return true;
 }
 
-static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info &device_info, NVML &nvml)
+static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info &device_info, NVML *nvml)
 {
 	CUDACtx cudaCtx;
 	NVSession nvSession;
@@ -285,22 +294,29 @@ static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info 
 	device_info.cuda_uuid = cudaCtx.GetUUID();
 
 	nvmlDevice_t dev;
-	if (nvml.getDeviceHandleByPCIBusId(device_info.pci_id.data(), &dev) == NVML_SUCCESS) {
-		char uuid[NVML_DEVICE_UUID_V2_BUFFER_SIZE];
-		nvml.getDeviceUUID(dev, uuid, sizeof(uuid));
-		device_info.nvml_uuid = uuid;
+	if (nvml && nvml->getDeviceHandleByPCIBusId && !device_info.pci_id.empty() &&
+	    nvml->getDeviceHandleByPCIBusId(device_info.pci_id.c_str(), &dev) == NVML_SUCCESS) {
+		char uuid[NVML_DEVICE_UUID_V2_BUFFER_SIZE] = {};
+		if (nvml->getDeviceUUID && nvml->getDeviceUUID(dev, uuid, sizeof(uuid)) == NVML_SUCCESS)
+			device_info.nvml_uuid = uuid;
 
-		char name[NVML_DEVICE_NAME_V2_BUFFER_SIZE];
-		nvml.getDeviceName(dev, name, sizeof(name));
-		device_info.name = name;
+		char name[NVML_DEVICE_NAME_V2_BUFFER_SIZE] = {};
+		if (nvml->getDeviceName && nvml->getDeviceName(dev, name, sizeof(name)) == NVML_SUCCESS)
+			device_info.name = name;
 
-		nvml.getDevicePCIeGen(dev, &device_info.pcie_gen);
-		nvml.getDevicePCIeWidth(dev, &device_info.pcie_width);
-		nvml.getEncoderSessions(dev, &device_info.encoder_sessions, nullptr);
-		nvml.getEncoderUtilisation(dev, &device_info.utilisation, &device_info.sample_period);
-		nvml.getEncoderCapacity(dev, NVML_ENCODER_QUERY_H264, &device_info.capacity_h264);
-		nvml.getEncoderCapacity(dev, NVML_ENCODER_QUERY_HEVC, &device_info.capacity_hevc);
-		nvml.getEncoderCapacity(dev, NVML_ENCODER_QUERY_AV1, &device_info.capacity_av1);
+		if (nvml->getDevicePCIeGen)
+			nvml->getDevicePCIeGen(dev, &device_info.pcie_gen);
+		if (nvml->getDevicePCIeWidth)
+			nvml->getDevicePCIeWidth(dev, &device_info.pcie_width);
+		if (nvml->getEncoderSessions)
+			nvml->getEncoderSessions(dev, &device_info.encoder_sessions, nullptr);
+		if (nvml->getEncoderUtilisation)
+			nvml->getEncoderUtilisation(dev, &device_info.utilisation, &device_info.sample_period);
+		if (nvml->getEncoderCapacity) {
+			nvml->getEncoderCapacity(dev, NVML_ENCODER_QUERY_H264, &device_info.capacity_h264);
+			nvml->getEncoderCapacity(dev, NVML_ENCODER_QUERY_HEVC, &device_info.capacity_hevc);
+			nvml->getEncoderCapacity(dev, NVML_ENCODER_QUERY_AV1, &device_info.capacity_av1);
+		}
 	}
 
 	if (!nvSession.OpenSession(cudaCtx))
@@ -317,11 +333,12 @@ static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info 
 		return false;
 
 	NV_ENC_CAPS_PARAM param = {NV_ENC_CAPS_PARAM_VER};
+	bool supported = false;
 
 	for (uint32_t i = 0; i < guid_count; i++) {
 		GUID *guid = &guids[i];
 
-		std::string codec_name = "unknown";
+		std::string codec_name;
 		for (const auto &[name, codec_guid] : codecs) {
 			if (memcmp(&codec_guid, guid, sizeof(GUID)) == 0) {
 				codec_name = name;
@@ -329,6 +346,10 @@ static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info 
 			}
 		}
 
+		if (codec_name.empty())
+			continue;
+
+		supported = true;
 		caps[codec_name]["codec_supported"] = 1;
 		device_info.caps[codec_name]["codec_supported"] = 1;
 
@@ -344,7 +365,7 @@ static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info 
 		}
 	}
 
-	return true;
+	return supported;
 }
 
 bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
@@ -357,9 +378,9 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 	if (!init_cuda())
 		return false;
 
+	/* NVML provides diagnostic metadata, not encoder capability detection. */
 	NVML nvml;
-	if (!nvml.Init())
-		return false;
+	bool nvml_available = nvml.Init();
 
 	/* --------------------------------------------------------- */
 	/* obtain adapter compatibility information                  */
@@ -368,10 +389,11 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 	int cuda_driver_ver;
 	int cuda_devices = 0;
 	int nvenc_devices = 0;
-	char driver_ver[NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE];
+	char driver_ver[NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE] = {};
 
 	/* NVIDIA driver version */
-	if (nvml.getDriverVersion(driver_ver, sizeof(driver_ver)) == NVML_SUCCESS) {
+	if (nvml_available && nvml.getDriverVersion &&
+	    nvml.getDriverVersion(driver_ver, sizeof(driver_ver)) == NVML_SUCCESS) {
 		printf("driver_ver=%s\n", driver_ver);
 	} else {
 		// Treat this as a non-fatal failure
@@ -403,7 +425,7 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 
 	device_infos.resize(cuda_devices);
 	for (int idx = 0; idx < cuda_devices; idx++) {
-		if (get_adapter_caps(idx, caps, device_infos[idx], nvml))
+		if (get_adapter_caps(idx, caps, device_infos[idx], nvml_available ? &nvml : nullptr))
 			nvenc_devices++;
 	}
 

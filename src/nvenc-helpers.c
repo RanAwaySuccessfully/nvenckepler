@@ -12,7 +12,7 @@ static pthread_mutex_t init_mutex = PTHREAD_MUTEX_INITIALIZER;
 NV_ENCODE_API_FUNCTION_LIST nv = {NV_ENCODE_API_FUNCTION_LIST_VER};
 NV_CREATE_INSTANCE_FUNC nv_create_instance = NULL;
 
-/* Will be populated with results from obs-nvenc-test */
+/* Will be populated with results from nvenckepler-test */
 static struct encoder_caps encoder_capabilities[3];
 static bool codec_supported[3];
 static int num_devices;
@@ -284,22 +284,44 @@ static void read_codec_caps(config_t *config, enum codec_type codec, const char 
 
 static bool nvenc_check(void)
 {
-	#ifdef _WIN32
-	char *test_exe = os_get_executable_path_ptr("nvenckepler-test.exe");
-#else
-	char *test_exe = os_get_executable_path_ptr("nvenckepler-test");
-#endif
-	os_process_args_t *args;
+	struct dstr test_exe = {0};
 	struct dstr caps_str = {0};
+	os_process_args_t *args = NULL;
 	config_t *config = NULL;
 	bool success = false;
 
-	args = os_process_args_create(test_exe);
+	const char *module_path = obs_get_module_binary_path(obs_current_module());
+	if (!module_path || !*module_path) {
+		blog(LOG_WARNING, "[NVENC] Failed to locate the plugin binary");
+		goto fail;
+	}
 
+	/* Resolve the tester relative to the installed plugin, not obs64.exe/obs. */
+	const char *separator = strrchr(module_path, '/');
+#ifdef _WIN32
+	const char *backslash = strrchr(module_path, '\\');
+	if (backslash && (!separator || backslash > separator))
+		separator = backslash;
+	const char *tester_name = "nvenckepler-test.exe";
+#else
+	const char *tester_name = "nvenckepler-test";
+#endif
+	if (!separator) {
+		blog(LOG_WARNING, "[NVENC] Failed to locate the plugin directory: %s", module_path);
+		goto fail;
+	}
+	dstr_ncopy(&test_exe, module_path, separator - module_path + 1);
+	dstr_cat(&test_exe, tester_name);
+
+	if (!os_file_exists(test_exe.array)) {
+		blog(LOG_WARNING, "[NVENC] Test executable not found: %s", test_exe.array);
+		goto fail;
+	}
+
+	args = os_process_args_create(test_exe.array);
 	os_process_pipe_t *pp = os_process_pipe_create2(args, "r");
 	if (!pp) {
-		blog(LOG_WARNING, "[NVENC] Failed to launch the NVENC "
-				  "test process I guess");
+		blog(LOG_WARNING, "[NVENC] Failed to launch the NVENC test process: %s", test_exe.array);
 		goto fail;
 	}
 
@@ -312,11 +334,10 @@ static bool nvenc_check(void)
 		dstr_ncat(&caps_str, data, len);
 	}
 
-	os_process_pipe_destroy(pp);
+	int exit_code = os_process_pipe_destroy(pp);
 
 	if (dstr_is_empty(&caps_str)) {
-		blog(LOG_WARNING, "[NVENC] Seems the NVENC test subprocess crashed. "
-				  "Better there than here I guess. ");
+		blog(LOG_WARNING, "[NVENC] Test process produced no output (exit code %d)", exit_code);
 		goto fail;
 	}
 
@@ -325,37 +346,44 @@ static bool nvenc_check(void)
 		goto fail;
 	}
 
-	success = config_get_bool(config, "general", "nvenc_supported");
-	if (!success) {
-		const char *error = config_get_string(config, "general", "reason");
-		blog(LOG_WARNING, "[NVENC] Test process failed: %s", error ? error : "unknown");
+	if (!config_get_bool(config, "general", "nvenc_supported") || exit_code != 0) {
+		const char *reason = config_get_string(config, "general", "reason");
+		blog(LOG_WARNING, "[NVENC] Test process failed (exit code %d): %s", exit_code,
+		     reason ? reason : "unknown");
 		goto fail;
 	}
-
-	num_devices = (int)config_get_int(config, "general", "nvenc_devices");
-	read_codec_caps(config, CODEC_H264, "h264");
-	read_codec_caps(config, CODEC_HEVC, "hevc");
 
 	const char *nvenc_ver = config_get_string(config, "general", "nvenc_ver");
 	const char *cuda_ver = config_get_string(config, "general", "cuda_ver");
 	const char *driver_ver = config_get_string(config, "general", "driver_ver");
-	sscanf(driver_ver, "%d.%d", &driver_version_major, &driver_version_minor); // Parse out major/minor for some brokenness checks
+	int devices = (int)config_get_int(config, "general", "nvenc_devices");
+	if (!nvenc_ver || !cuda_ver || !driver_ver || devices <= 0 ||
+	    (!config_get_bool(config, "h264", "codec_supported") &&
+	     !config_get_bool(config, "hevc", "codec_supported"))) {
+		blog(LOG_WARNING, "[NVENC] Incomplete NVENC test results");
+		goto fail;
+	}
+
+	num_devices = devices;
+	read_codec_caps(config, CODEC_H264, "h264");
+	read_codec_caps(config, CODEC_HEVC, "hevc");
+	sscanf(driver_ver, "%d.%d", &driver_version_major, &driver_version_minor);
 
 	blog(LOG_INFO,
 	     "[obs-nvenc] NVENC version: %d.%d (compiled) / %s (driver), "
 	     "CUDA driver version: %s, AV1 supported: %s",
-	     NVCODEC_CONFIGURED_VERSION >> 4, NVCODEC_CONFIGURED_VERSION & 0xf, nvenc_ver, cuda_ver,
-	     "false");
+	     NVCODEC_CONFIGURED_VERSION >> 4, NVCODEC_CONFIGURED_VERSION & 0xf, nvenc_ver, cuda_ver, "false");
+	success = true;
 
 fail:
 	if (config)
 		config_close(config);
 
-	bfree(test_exe);
+	dstr_free(&test_exe);
 	dstr_free(&caps_str);
 	os_process_args_destroy(args);
 
-	return true;
+	return success;
 }
 
 static const char *nvenc_check_name = "nvenc_check";

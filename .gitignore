@@ -9,6 +9,7 @@
 !/deps
 !/shared
 !/src
+!/tests
 !.clang-format
 !.gersemirc
 !.gitignore
