@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
-find_package(FFnvcodec 11 REQUIRED)
 find_package(Threads REQUIRED)
 
 add_executable(${CMAKE_PROJECT_NAME}-test)
 
 target_sources(${CMAKE_PROJECT_NAME}-test PRIVATE tester.cpp)
+target_include_directories(${CMAKE_PROJECT_NAME}-test BEFORE PRIVATE "${FFnvcodec_INCLUDE_DIR}")
 target_link_libraries(${CMAKE_PROJECT_NAME}-test PRIVATE FFnvcodec::FFnvcodec Threads::Threads ${CMAKE_DL_LIBS})
 
 # The tester is launched beside the plugin, including in the local rundir.

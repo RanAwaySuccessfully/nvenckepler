@@ -10,6 +10,15 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" OFF)
 option(ENABLE_QT "Use Qt functionality" OFF)
 option(ENABLE_HEVC "Enable HEVC encoders" ON)
 
+set(NVENCKEPLER_NVENC_API "11.0" CACHE STRING "NVENC API version (11.0 or 11.1)")
+set_property(CACHE NVENCKEPLER_NVENC_API PROPERTY STRINGS "11.0" "11.1")
+set(
+  NVENCKEPLER_NV_CODEC_HEADERS_INCLUDE_DIR
+  ""
+  CACHE PATH
+  "Optional directory containing matching ffnvcodec headers (offline builds)"
+)
+
 include(compilerconfig)
 include(defaults)
 include(helpers)
@@ -55,6 +64,8 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/common" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/finders")
 
 find_package(FFnvcodec 11 REQUIRED)
+# Prefer the selected headers to any version bundled in obs-deps.
+target_include_directories(${CMAKE_PROJECT_NAME} BEFORE PRIVATE "${FFnvcodec_INCLUDE_DIR}")
 
 add_subdirectory(src/tester)
 

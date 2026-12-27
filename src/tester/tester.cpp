@@ -250,12 +250,32 @@ struct NVSession {
 	}
 };
 
+static bool check_nvenc_version(const NvencFunctions *functions)
+{
+	uint32_t ver;
+	if (functions->NvEncodeAPIGetMaxSupportedVersion(&ver) != NV_ENC_SUCCESS) {
+		printf("reason=no_nvenc_version\n");
+		return false;
+	}
+
+	printf("nvenc_ver=%u.%u\n", ver >> 4, ver & 0xf);
+	if (ver < NVENC_CONFIGURED_VERSION) {
+		printf("reason=nvenc_api_version\n");
+		return false;
+	}
+	return true;
+}
+
 static bool init_nvenc()
 {
 	if (nvenc_load_functions(&nvenc, nullptr)) {
 		printf("reason=nvenc_lib\n");
 		return false;
 	}
+
+	/* Check the required API before requesting a versioned function table. */
+	if (!check_nvenc_version(nvenc))
+		return false;
 
 	NVENCSTATUS res = nvenc->NvEncodeAPICreateInstance(&nv);
 	if (res != NV_ENC_SUCCESS) {
@@ -385,7 +405,6 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 	/* --------------------------------------------------------- */
 	/* obtain adapter compatibility information                  */
 
-	uint32_t nvenc_ver;
 	int cuda_driver_ver;
 	int cuda_devices = 0;
 	int nvenc_devices = 0;
@@ -415,14 +434,6 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 		return false;
 	}
 
-	/* NVENC API version */
-	if (nvenc->NvEncodeAPIGetMaxSupportedVersion(&nvenc_ver) == NV_ENC_SUCCESS) {
-		printf("nvenc_ver=%d.%d\n", nvenc_ver >> 4, nvenc_ver & 0xf);
-	} else {
-		printf("reason=no_nvenc_version\n");
-		return false;
-	}
-
 	device_infos.resize(cuda_devices);
 	for (int idx = 0; idx < cuda_devices; idx++) {
 		if (get_adapter_caps(idx, caps, device_infos[idx], nvml_available ? &nvml : nullptr))
@@ -448,7 +459,7 @@ int check_thread()
 	caps["hevc"]["codec_supported"] = 0;
 	caps["av1"]["codec_supported"] = 0;
 
-	printf("[general]\n");
+	printf("[general]\nnvenc_compiled_ver=%d.%d\n", NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION);
 
 	if (nvenc_checks(caps, device_infos)) {
 		printf("nvenc_supported=true\n");

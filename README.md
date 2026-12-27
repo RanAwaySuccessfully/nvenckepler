@@ -14,7 +14,17 @@ The plugin runs a separate NVENC capability tester during initialization. Keep t
 
 Grab the **most recent release from the [Releases section](https://github.com/RanAwaySuccessfully/nvenckepler/releases)** and download the one appropriate for your platform.
 
-**You must have the NVIDIA driver v471 installed. Minor version differences like v470 or v475 should be fine. Major differences like v450 or v515 are unlikely to work.** Grab the most recent driver that your graphics card supports.
+For builds from this source tree, the minimum NVIDIA driver depends on the NVENC API used to compile the plugin:
+
+| Build API | Minimum Windows driver | Minimum Linux driver (nv-codec-headers) |
+| --- | --- | --- |
+| 11.0 (default) | 456.71 | 455.28 |
+| 11.1 | 471.41 | 470.57.02 |
+
+These are API requirements, not a guarantee that a particular GPU/driver
+combination can encode video. The capability tester still requires an actual
+supported encoder. Use the most recent driver supported by your graphics card
+and operating system whenever possible.
 
 ### How to build manually
 
@@ -26,6 +36,19 @@ Run the following commands. Change `ubuntu-x86_64` to `windows-x64` if making a 
 cmake --preset ubuntu-x86_64
 cmake --build --preset ubuntu-x86_64
 ```
+
+The default build uses NVENC API 11.0 (nv-codec-headers n11.0.10.3).
+CMake fetches the pinned matching headers, using Git, separately from obs-deps.
+To opt into API 11.1 (n11.1.5.3), add
+`-DNVENCKEPLER_NVENC_API=11.1` to the configure command and rebuild both
+the plugin and the tester. API 11.1 enables the custom chroma QP offset
+options `cbQPIndexOffset` and `crQPIndexOffset`, which do not exist in 11.0.
+
+To avoid downloading headers during configuration, provide the matching nv-codec-headers checkout's
+`include` directory with
+`-DNVENCKEPLER_NV_CODEC_HEADERS_INCLUDE_DIR=/path/to/nv-codec-headers/include`.
+CMake rejects a header/API version mismatch. The selected headers also apply
+to the tester; do not mix files from builds targeting different APIs.
 
 Once the commands finish, install the build into a staging directory using the commands below for your platform. Keep the generated directory structure intact when installing the plugin in OBS.
 

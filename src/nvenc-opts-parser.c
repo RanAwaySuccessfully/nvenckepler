@@ -65,8 +65,10 @@ static bool apply_rc_opt(const struct obs_option *opt, NV_ENC_RC_PARAMS *nv_conf
 	APPLY_INT_OPT(targetQuality, uint8_t, PRIu8)
 	APPLY_INT_OPT(targetQualityLSB, uint8_t, PRIu8)
 
+#if NVENCAPI_MAJOR_VERSION > 11 || (NVENCAPI_MAJOR_VERSION == 11 && NVENCAPI_MINOR_VERSION >= 1)
 	APPLY_INT_OPT(cbQPIndexOffset, int8_t, PRIi8)
 	APPLY_INT_OPT(crQPIndexOffset, int8_t, PRIi8)
+#endif
 
 	APPLY_BIT_OPT(enableMinQP, 1)
 	APPLY_BIT_OPT(enableMaxQP, 1)

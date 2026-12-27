@@ -8,6 +8,8 @@
 static bool fail_context;
 static bool fail_session;
 static bool unknown_codec;
+static uint32_t driver_api_version;
+static bool fail_driver_version;
 static int contexts_destroyed, sessions_destroyed;
 
 static CUresult CUDAAPI get_device(CUdevice *out, int idx)
@@ -58,8 +60,18 @@ static nvmlReturn_t nvml_handle(const char *id, nvmlDevice_t *out)
 	return NVML_SUCCESS;
 }
 
-static NVENCSTATUS NVENCAPI open_session(NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS *, void **out)
+static NVENCSTATUS NVENCAPI get_driver_version(uint32_t *out)
 {
+	if (fail_driver_version)
+		return NV_ENC_ERR_GENERIC;
+	*out = driver_api_version;
+	return NV_ENC_SUCCESS;
+}
+
+static NVENCSTATUS NVENCAPI open_session(NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS *params, void **out)
+{
+	assert(params->apiVersion == NVENCAPI_VERSION);
+	assert(params->version == NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER);
 	if (fail_session) {
 		*out = reinterpret_cast<void *>(1);
 		return NV_ENC_ERR_UNSUPPORTED_DEVICE;
@@ -97,6 +109,27 @@ static NVENCSTATUS NVENCAPI get_caps(void *, GUID, NV_ENC_CAPS_PARAM *, int *out
 
 int main()
 {
+	NvencFunctions nvenc_functions = {};
+	nvenc_functions.NvEncodeAPIGetMaxSupportedVersion = get_driver_version;
+
+	/* Driver 456.71 exports NVENC API 11.0; 471.41+ exports at least 11.1. */
+	driver_api_version = (11 << 4);
+	assert(check_nvenc_version(&nvenc_functions) == (NVENCAPI_MINOR_VERSION == 0));
+	puts("PASS: driver API 11.0 accepted only by SDK 11.0");
+
+	driver_api_version = (11 << 4) | 1;
+	assert(check_nvenc_version(&nvenc_functions));
+	puts("PASS: driver API 11.1 accepted by both SDK versions");
+
+	driver_api_version = (10 << 4);
+	assert(!check_nvenc_version(&nvenc_functions));
+	puts("PASS: driver API below minimum rejected");
+
+	fail_driver_version = true;
+	assert(!check_nvenc_version(&nvenc_functions));
+	puts("PASS: failed driver API query rejected");
+	fail_driver_version = false;
+
 	CudaFunctions cuda = {};
 	cu = &cuda;
 	cuda.cuDeviceGet = get_device;
