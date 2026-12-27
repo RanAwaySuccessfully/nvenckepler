@@ -14,6 +14,14 @@ The plugin runs a separate NVENC capability tester during initialization. Keep t
 
 Grab the **most recent release from the [Releases section](https://github.com/RanAwaySuccessfully/nvenckepler/releases)** and download the one appropriate for your platform.
 
+**Windows:** this project targets OBS Studio 31+ on x64 Windows. The OBS
+project discontinued 32-bit builds with OBS Studio 28; a 32-bit plugin
+cannot load into 64-bit OBS. See the [OBS Studio 28 release notes](https://obsproject.com/blog/obs-studio-28-release-notes).
+The x86 helper projects built by OBS are not 32-bit OBS plugin builds.
+Windows ARM64 is not a supported target of this plugin.
+
+See [CHANGELOG.md](CHANGELOG.md) for changes and release status.
+
 For builds from this source tree, the minimum NVIDIA driver depends on the NVENC API used to compile the plugin:
 
 | Build API | Minimum Windows driver | Minimum Linux driver (nv-codec-headers) |

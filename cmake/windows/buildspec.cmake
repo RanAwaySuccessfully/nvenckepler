@@ -6,6 +6,10 @@ include(buildspec_common)
 
 # _check_dependencies_windows: Set up Windows slice for _check_dependencies
 function(_check_dependencies_windows)
+  if(NOT CMAKE_VS_PLATFORM_NAME STREQUAL "x64")
+    message(FATAL_ERROR "nvenckepler supports Windows x64 only (OBS Studio 31+).")
+  endif()
+
   set(arch ${CMAKE_VS_PLATFORM_NAME})
   set(platform windows-${arch})
 
