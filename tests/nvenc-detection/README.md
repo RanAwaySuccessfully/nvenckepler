@@ -29,3 +29,9 @@ stale cache values, and that invalid selections are rejected.
 bash tests/nvenc-detection/run-sdk-selection.sh \
   /path/to/nv-codec-headers-11.0/include /path/to/nv-codec-headers-11.1/include
 ```
+
+The same runner also tests the encoder's capability queries and preset-derived
+options with a mocked NVENC API. It checks that failed queries never enable an
+unknown capability, that standard Lookahead/AQ settings override preset flags,
+and that supported, enabled Lookahead preserves its buffering calculation.
+These tests do not measure GPU throughput or audio/video synchronization.

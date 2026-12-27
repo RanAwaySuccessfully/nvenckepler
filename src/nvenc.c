@@ -81,10 +81,14 @@ static inline int nv_get_cap(struct nvenc_data *enc, NV_ENC_CAPS cap)
 		return 0;
 
 	NV_ENC_CAPS_PARAM param = {NV_ENC_CAPS_PARAM_VER};
-	int v;
+	int v = 0;
 
 	param.capsToQuery = cap;
-	nv.nvEncGetEncodeCaps(enc->session, enc->codec_guid, &param, &v);
+	NVENCSTATUS status = nv.nvEncGetEncodeCaps(enc->session, enc->codec_guid, &param, &v);
+	if (status != NV_ENC_SUCCESS) {
+		warn("Failed to query NVENC capability %d (status %d); treating as unsupported", (int)cap, (int)status);
+		return 0;
+	}
 	return v;
 }
 
@@ -209,13 +213,70 @@ static bool is_10_bit(const struct nvenc_data *enc)
 	return enc->non_texture ? enc->in_format == VIDEO_FORMAT_P010 : obs_p010_tex_active();
 }
 
+static bool configure_lookahead(struct nvenc_data *enc)
+{
+	NV_ENC_CONFIG *config = &enc->config;
+	int rc_lookahead = 0;
+
+	const bool use_profile_lookahead = config->rcParams.enableLookahead;
+	bool lookahead = enc->props.lookahead && nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_LOOKAHEAD);
+
+	if (lookahead) {
+		rc_lookahead = use_profile_lookahead ? config->rcParams.lookaheadDepth : 8;
+
+		/* Due to the additional calculations required to handle lookahead,
+		 * get the user override here (if any). */
+		get_user_arg_int(enc, "lookaheadDepth", &rc_lookahead);
+	}
+
+	/* The selected preset may enable lookahead. Clear its values before
+	 * enabling it only when requested and supported by the active device. */
+	config->rcParams.enableLookahead = 0;
+	config->rcParams.lookaheadDepth = 0;
+
+	int buf_count = max(4, config->frameIntervalP * 2 * 2);
+	if (lookahead) {
+		buf_count = max(buf_count, config->frameIntervalP + rc_lookahead + EXTRA_BUFFERS);
+	}
+
+	buf_count = min(64, buf_count);
+	enc->buf_count = buf_count;
+
+	const int output_delay = buf_count - 1;
+	enc->output_delay = output_delay;
+
+	if (lookahead) {
+		const int lkd_bound = output_delay - config->frameIntervalP - 4;
+		if (lkd_bound >= 0) {
+			config->rcParams.enableLookahead = 1;
+			config->rcParams.lookaheadDepth = min(rc_lookahead, lkd_bound);
+			config->rcParams.disableIadapt = 0;
+			config->rcParams.disableBadapt = 0;
+		} else {
+			lookahead = false;
+		}
+	}
+
+	config->rcParams.disableIadapt = enc->props.disable_scenecut;
+	return lookahead;
+}
+
+static void configure_adaptive_quantization(struct nvenc_data *enc)
+{
+	NV_ENC_RC_PARAMS *rc = &enc->config.rcParams;
+
+	/* Explicitly override preset defaults, including when AQ is disabled. */
+	rc->enableAQ = enc->props.adaptive_quantization;
+	rc->aqStrength = enc->props.adaptive_quantization ? 8 : 0;
+	rc->enableTemporalAQ = enc->props.adaptive_quantization && nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ);
+}
+
 static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 {
 	UNUSED_PARAMETER(settings);
 
 	int bitrate = (int)enc->props.bitrate;
 	int max_bitrate = (int)enc->props.max_bitrate;
-	int rc_lookahead = 0;
 
 	bool cqvbr = astrcmpi(enc->props.rate_control, "CQVBR") == 0;
 	bool vbr = cqvbr || astrcmpi(enc->props.rate_control, "VBR") == 0;
@@ -282,52 +343,8 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 	config->gopLength = gop_size;
 	config->frameIntervalP = gop_size == 1 ? 0 : (int32_t)enc->props.bf + 1;
 
-	/* lookahead */
-
-	const bool use_profile_lookahead = config->rcParams.enableLookahead;
-	bool lookahead = nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_LOOKAHEAD) &&
-			 (enc->props.lookahead || use_profile_lookahead);
-
-	if (lookahead) {
-		rc_lookahead = use_profile_lookahead ? config->rcParams.lookaheadDepth : 8;
-
-		/* Due to the additional calculations required to handle lookahead,
-		 * get the user override here (if any). */
-		get_user_arg_int(enc, "lookaheadDepth", &rc_lookahead);
-	}
-
-	int buf_count = max(4, config->frameIntervalP * 2 * 2);
-	if (lookahead) {
-		buf_count = max(buf_count, config->frameIntervalP + rc_lookahead + EXTRA_BUFFERS);
-	}
-
-	buf_count = min(64, buf_count);
-	enc->buf_count = buf_count;
-
-	const int output_delay = buf_count - 1;
-	enc->output_delay = output_delay;
-
-	if (lookahead) {
-		const int lkd_bound = output_delay - config->frameIntervalP - 4;
-		if (lkd_bound >= 0) {
-			config->rcParams.enableLookahead = 1;
-			config->rcParams.lookaheadDepth = min(rc_lookahead, lkd_bound);
-			config->rcParams.disableIadapt = 0;
-			config->rcParams.disableBadapt = 0;
-		} else {
-			lookahead = false;
-		}
-	}
-
-	enc->config.rcParams.disableIadapt = enc->props.disable_scenecut;
-
-	/* psycho aq */
-
-	if (enc->props.adaptive_quantization) {
-		config->rcParams.enableAQ = 1;
-		config->rcParams.aqStrength = 8;
-		config->rcParams.enableTemporalAQ = nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ);
-	}
+	bool lookahead = configure_lookahead(enc);
+	configure_adaptive_quantization(enc);
 
 	/* -------------------------- */
 	/* rate control               */
@@ -391,7 +408,9 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 	dstr_catf(&log, "\tb-ref-mode:   %ld\n", enc->props.bframe_ref_mode);
 	dstr_catf(&log, "\tlookahead:    %s (%d frames)\n", lookahead ? "true" : "false",
 		  config->rcParams.lookaheadDepth);
-	dstr_catf(&log, "\taq:           %s\n", enc->props.adaptive_quantization ? "true" : "false");
+	dstr_catf(&log, "\taq:           %s\n", config->rcParams.enableAQ ? "true" : "false");
+	dstr_catf(&log, "\ttemporal aq:  %s\n", config->rcParams.enableTemporalAQ ? "true" : "false");
+	dstr_catf(&log, "\tbuffers:      %u\n", enc->buf_count);
 
 	if (enc->props.split_encode) {
 		dstr_catf(&log, "\tsplit encode: %ld\n", enc->props.split_encode);

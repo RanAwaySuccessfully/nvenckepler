@@ -100,3 +100,7 @@ printf 'PASS: module path without directory\n'
 
 "${CXX:-c++}" -std=c++17 -pthread -I"$nvinc" "$root/tests/nvenc-detection/tester.cpp" -ldl -o "$work/tester-regression"
 timeout 10s "$work/tester-regression"
+
+"${CC:-cc}" "${cc_opts[@]}" -O2 -I"$root/shared/opts-parser" -I"$root/deps/glad/include" \
+  -Wl,--gc-sections "$root/tests/nvenc-detection/runtime-options.c" -o "$work/runtime-options"
+timeout 10s "$work/runtime-options"
