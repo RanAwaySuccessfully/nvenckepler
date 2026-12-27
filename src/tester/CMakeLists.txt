@@ -16,7 +16,7 @@ set_target_properties(
 )
 
 if(WIN32)
-  install(TARGETS ${CMAKE_PROJECT_NAME}-test RUNTIME DESTINATION "${CMAKE_PROJECT_NAME}/bin/64bit")
+  nvenckepler_install_windows_binary(${CMAKE_PROJECT_NAME}-test ${CMAKE_PROJECT_NAME})
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   install(TARGETS ${CMAKE_PROJECT_NAME}-test RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}/obs-plugins")
 endif()

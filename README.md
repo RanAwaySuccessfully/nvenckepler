@@ -62,7 +62,45 @@ cmake --install build_x86_64 --prefix staging
 cmake --install build_x64 --config RelWithDebInfo --prefix staging
 ```
 
-On Linux, `nvenckepler-test` is installed beside `nvenckepler.so` under the OBS plugins library directory. On Windows, `nvenckepler-test.exe` is installed beside `nvenckepler.dll` in `nvenckepler/bin/64bit`.
+On Linux, `nvenckepler-test` is installed beside `nvenckepler.so` under the OBS plugins library directory.
+
+#### Windows plugin layouts
+
+The Windows default install prefix is `%ProgramData%\obs-studio\plugins`.
+Choose the layout for your target OBS version when configuring CMake:
+
+| CMake option value | Plugin and tester directory | Intended OBS versions |
+| --- | --- | --- |
+| `legacy` (default) | `nvenckepler/bin/64bit` | 31/32 |
+| `modern` | `nvenckepler` | 33 and later |
+
+Both layouts install the DLL and tester together, retain debug symbols when
+available, and use `nvenckepler/data` for resources. The legacy default
+preserves the layout of existing releases and older OBS versions.
+
+For OBS 33 and later, build and stage the modern layout:
+
+```powershell
+cmake --preset windows-x64 "-DNVENCKEPLER_WINDOWS_PLUGIN_LAYOUT:STRING=modern"
+cmake --build --preset windows-x64
+cmake --install build_x64 --config RelWithDebInfo --prefix staging-modern
+```
+
+Use a fresh staging directory when changing layouts; CMake does not remove
+files installed by a previous layout. Close OBS and replace the previous
+nvenckepler installation (back it up outside the plugin search paths) rather
+than mixing old and new layout files. Do not move or remove OBS core plugins.
+
+See OBS's [plugin developer guidance](https://obsproject.com/kb/legacy-plugin-developer-info)
+for the modern format and deprecation of the legacy Windows locations.
+The layout selects installation paths only; it does not change the OBS API
+or NVENC API used by the build.
+
+The layout tests do not require OBS or a GPU. Run them with CMake 3.28+:
+
+```sh
+cmake -P tests/windows-plugin-layout/run.cmake
+```
 
 If using a non-Ubuntu based Linux, you can try the same preset as Ubuntu and see if it works. If it doesn't, you'll likely have to tinker around with the CMake settings until it works.
 
