@@ -235,16 +235,26 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 		return false;
 	}
 
-	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
-
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
-	km->lpVtbl->AcquireSync(km, lock_key, INFINITE);
+	HRESULT hr = km->lpVtbl->AcquireSync(km, lock_key, INFINITE);
+	if (hr != S_OK) {
+		error_hr("AcquireSync failed");
+		*next_key = lock_key;
+		return false;
+	}
 
 	context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
 
-	km->lpVtbl->ReleaseSync(km, *next_key);
+	hr = km->lpVtbl->ReleaseSync(km, *next_key);
+	if (hr != S_OK) {
+		/* No successful handoff was confirmed. Abort encoding; the
+		 * shared texture may be unusable and cannot be recreated here. */
+		error_hr("ReleaseSync failed");
+		*next_key = lock_key;
+		return false;
+	}
 
 	/* ------------------------------------ */
 	/* map output tex so nvenc can use it   */
@@ -256,6 +266,7 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 	}
 
 	nvtex->mapped_res = map.mappedResource;
+	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 
 	/* ------------------------------------ */
 	/* do actual encode call                */

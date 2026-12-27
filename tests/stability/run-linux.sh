@@ -16,3 +16,6 @@ for name in cuda lifecycle; do
   "${CC:-cc}" "${flags[@]}" -Wl,--gc-sections "$root/tests/stability/$name.c" -o "$work/$name"
   timeout 15s "$work/$name"
 done
+sed -n '/^bool d3d11_encode(/,$p' "$root/src/nvenc-d3d11.c" >"$work/d3d11-callback.inc"
+"${CC:-cc}" "${flags[@]}" "$root/tests/stability/d3d11.c" -o "$work/d3d11"
+timeout 15s "$work/d3d11"
