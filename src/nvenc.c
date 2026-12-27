@@ -872,23 +872,29 @@ static void nvenc_destroy(void *data)
 	if (enc->encode_started) {
 		NV_ENC_PIC_PARAMS params = {NV_ENC_PIC_PARAMS_VER};
 		params.encodePicFlags = NV_ENC_PIC_FLAG_EOS;
-		nv.nvEncEncodePicture(enc->session, &params);
-		get_encoded_packet(enc, true);
+		/* Do not wait for output after a failed EOS submission. */
+		if (!NV_FAILED(nv.nvEncEncodePicture(enc->session, &params)))
+			get_encoded_packet(enc, true);
 	}
 
 	for (size_t i = 0; i < enc->bitstreams.num; i++) {
 		nv_bitstream_free(enc, &enc->bitstreams.array[i]);
 	}
-	if (enc->session)
-		nv.nvEncDestroyEncoder(enc->session);
-
+	/* Unmap/unregister all input resources while the session is alive.
+	 * Keep the underlying graphics device/context alive until it is gone. */
 #ifdef _WIN32
 	d3d11_free_textures(enc);
+#endif
+	cuda_free_surfaces(enc);
+	if (enc->session) {
+		NV_FAILED(nv.nvEncDestroyEncoder(enc->session));
+		enc->session = NULL;
+	}
+#ifdef _WIN32
 	d3d11_free(enc);
 #else
 	cuda_opengl_free(enc);
 #endif
-	cuda_free_surfaces(enc);
 	cuda_ctx_free(enc);
 
 	bfree(enc->header);
