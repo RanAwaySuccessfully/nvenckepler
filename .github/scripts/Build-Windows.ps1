@@ -47,7 +47,7 @@ function Build {
     Push-Location -Stack BuildTemp
     Ensure-Location $ProjectRoot
 
-    $CmakeArgs = @('--preset', "windows-ci-${Target}")
+    $CmakeArgs = @('--preset', "windows-ci-${Target}", '-DNVENCKEPLER_WINDOWS_PLUGIN_LAYOUT=legacy')
     $CmakeBuildArgs = @('--build')
     $CmakeInstallArgs = @()
 

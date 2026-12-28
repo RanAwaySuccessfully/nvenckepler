@@ -93,7 +93,7 @@ void d3d11_free(struct nvenc_data *enc)
 
 static bool d3d11_texture_init(struct nvenc_data *enc, struct nv_texture *nvtex)
 {
-	const bool p010 = obs_p010_tex_active();
+	const bool p010 = nvenc_video_tex_active(enc->encoder, VIDEO_FORMAT_P010);
 
 	D3D11_TEXTURE2D_DESC desc = {0};
 	desc.Width = enc->cx;
@@ -235,16 +235,26 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 		return false;
 	}
 
-	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
-
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
-	km->lpVtbl->AcquireSync(km, lock_key, INFINITE);
+	HRESULT hr = km->lpVtbl->AcquireSync(km, lock_key, INFINITE);
+	if (hr != S_OK) {
+		error_hr("AcquireSync failed");
+		*next_key = lock_key;
+		return false;
+	}
 
 	context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
 
-	km->lpVtbl->ReleaseSync(km, *next_key);
+	hr = km->lpVtbl->ReleaseSync(km, *next_key);
+	if (hr != S_OK) {
+		/* No successful handoff was confirmed. Abort encoding; the
+		 * shared texture may be unusable and cannot be recreated here. */
+		error_hr("ReleaseSync failed");
+		*next_key = lock_key;
+		return false;
+	}
 
 	/* ------------------------------------ */
 	/* map output tex so nvenc can use it   */

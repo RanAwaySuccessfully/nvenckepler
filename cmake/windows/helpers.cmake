@@ -3,6 +3,7 @@
 include_guard(GLOBAL)
 
 include(helpers_common)
+include(plugin-layout)
 
 # set_target_properties_plugin: Set target properties for use in obs-studio
 function(set_target_properties_plugin target)
@@ -22,14 +23,7 @@ function(set_target_properties_plugin target)
 
   set_target_properties(${target} PROPERTIES VERSION 0 SOVERSION ${PLUGIN_VERSION})
 
-  install(TARGETS ${target} RUNTIME DESTINATION "${target}/bin/64bit" LIBRARY DESTINATION "${target}/bin/64bit")
-
-  install(
-    FILES "$<TARGET_PDB_FILE:${target}>"
-    CONFIGURATIONS RelWithDebInfo Debug Release
-    DESTINATION "${target}/bin/64bit"
-    OPTIONAL
-  )
+  nvenckepler_install_windows_binary(${target} ${target} WITH_PDB)
 
   if(TARGET plugin-support)
     target_link_libraries(${target} PRIVATE plugin-support)

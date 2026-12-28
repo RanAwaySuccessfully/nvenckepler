@@ -34,39 +34,16 @@ function Package {
 
     $ScriptHome = $PSScriptRoot
     $ProjectRoot = Resolve-Path -Path "$PSScriptRoot/../.."
-    $BuildSpecFile = "${ProjectRoot}/buildspec.json"
+    $Staging = Join-Path $ProjectRoot "release/$Configuration"
+    $Output = Join-Path $ProjectRoot 'release'
+    $Packager = Join-Path $ScriptHome 'release_assets.py'
 
-    $UtilityFunctions = Get-ChildItem -Path $PSScriptRoot/utils.pwsh/*.ps1 -Recurse
-
-    foreach( $Utility in $UtilityFunctions ) {
-        Write-Debug "Loading $($Utility.FullName)"
-        . $Utility.FullName
+    # The staging tree has been checked by check-staged.ps1. Both archives
+    # use exactly those binaries and resources, with different install paths.
+    & python $Packager --repo $ProjectRoot package-windows $Staging $Output
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows release packaging failed (exit code $LASTEXITCODE)"
     }
-
-    $BuildSpec = Get-Content -Path ${BuildSpecFile} -Raw | ConvertFrom-Json
-    $ProductName = $BuildSpec.name
-    $ProductVersion = $BuildSpec.version
-
-    $OutputName = "${ProductName}-${ProductVersion}-windows-${Target}"
-
-    $RemoveArgs = @{
-        ErrorAction = 'SilentlyContinue'
-        Path = @(
-            "${ProjectRoot}/release/${ProductName}-*-windows-*.zip"
-        )
-    }
-
-    Remove-Item @RemoveArgs
-
-    Log-Group "Archiving ${ProductName}..."
-    $CompressArgs = @{
-        Path = (Get-ChildItem -Path "${ProjectRoot}/release/${Configuration}" -Exclude "${OutputName}*.*")
-        CompressionLevel = 'Optimal'
-        DestinationPath = "${ProjectRoot}/release/${OutputName}.zip"
-        Verbose = ($Env:CI -ne $null)
-    }
-    Compress-Archive -Force @CompressArgs
-    Log-Group
 }
 
 Package

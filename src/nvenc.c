@@ -49,7 +49,7 @@ static const char *h264_nvenc_soft_get_name(void *type_data)
 	return "NVIDIA NVENC H.264 (Kepler Plugin) (Fallback)";
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static const char *hevc_nvenc_get_name(void *type_data)
 {
 	UNUSED_PARAMETER(type_data);
@@ -81,10 +81,14 @@ static inline int nv_get_cap(struct nvenc_data *enc, NV_ENC_CAPS cap)
 		return 0;
 
 	NV_ENC_CAPS_PARAM param = {NV_ENC_CAPS_PARAM_VER};
-	int v;
+	int v = 0;
 
 	param.capsToQuery = cap;
-	nv.nvEncGetEncodeCaps(enc->session, enc->codec_guid, &param, &v);
+	NVENCSTATUS status = nv.nvEncGetEncodeCaps(enc->session, enc->codec_guid, &param, &v);
+	if (status != NV_ENC_SUCCESS) {
+		warn("Failed to query NVENC capability %d (status %d); treating as unsupported", (int)cap, (int)status);
+		return 0;
+	}
 	return v;
 }
 
@@ -92,25 +96,33 @@ static bool nvenc_update(void *data, obs_data_t *settings)
 {
 	struct nvenc_data *enc = data;
 
-	/* Only support reconfiguration of CBR bitrate */
+	/* Reconfigure bitrate only if the active encoder supports it. */
 	if (enc->can_change_bitrate) {
-		enc->props.bitrate = obs_data_get_int(settings, "bitrate");
-		enc->props.max_bitrate = obs_data_get_int(settings, "max_bitrate");
+		int64_t bitrate = obs_data_get_int(settings, "bitrate");
+		int64_t max_bitrate = obs_data_get_int(settings, "max_bitrate");
+		bool vbr = enc->config.rcParams.rateControlMode == NV_ENC_PARAMS_RC_VBR;
+		bool cqvbr = vbr && astrcmpi(enc->props.rate_control, "CQVBR") == 0;
 
-		bool vbr = (enc->config.rcParams.rateControlMode == NV_ENC_PARAMS_RC_VBR);
-		enc->config.rcParams.averageBitRate = (uint32_t)enc->props.bitrate * 1000;
-		enc->config.rcParams.maxBitRate = vbr ? (uint32_t)enc->props.max_bitrate * 1000
-						      : (uint32_t)enc->props.bitrate * 1000;
+		/* Keep the live configuration intact until the driver accepts
+		 * the update. CQVBR has no average bitrate target by default. */
+		NV_ENC_CONFIG config = enc->config;
+		if (!cqvbr)
+			config.rcParams.averageBitRate = (uint32_t)bitrate * 1000;
+		config.rcParams.maxBitRate = vbr ? (uint32_t)max_bitrate * 1000 : (uint32_t)bitrate * 1000;
 
 		NV_ENC_RECONFIGURE_PARAMS params = {0};
 		params.version = NV_ENC_RECONFIGURE_PARAMS_VER;
 		params.reInitEncodeParams = enc->params;
+		params.reInitEncodeParams.encodeConfig = &config;
 		params.resetEncoder = 1;
 		params.forceIDR = 1;
 
-		if (NV_FAILED(nv.nvEncReconfigureEncoder(enc->session, &params))) {
+		if (NV_FAILED(nv.nvEncReconfigureEncoder(enc->session, &params)))
 			return false;
-		}
+
+		enc->config = config;
+		enc->props.bitrate = bitrate;
+		enc->props.max_bitrate = max_bitrate;
 	}
 
 	return true;
@@ -137,6 +149,40 @@ static bool init_session(struct nvenc_data *enc)
 		return false;
 	}
 	return true;
+}
+
+/* Probe the actual session, not the union of capabilities from all GPUs. */
+static bool session_supports_codec(struct nvenc_data *enc)
+{
+	uint32_t count = 0;
+	if (NV_FAILED(nv.nvEncGetEncodeGUIDCount(enc->session, &count)))
+		return false;
+
+	size_t bytes = (size_t)count * sizeof(GUID);
+	if (!count || bytes / sizeof(GUID) != count) {
+		NV_FAIL("No valid codec list returned by the selected GPU");
+		return false;
+	}
+
+	GUID *guids = bmalloc(bytes);
+	uint32_t returned = 0;
+	bool supported = false;
+
+	if (!NV_FAILED(nv.nvEncGetEncodeGUIDs(enc->session, guids, count, &returned))) {
+		if (returned <= count) {
+			for (uint32_t i = 0; i < returned; i++) {
+				if (memcmp(&guids[i], &enc->codec_guid, sizeof(GUID)) == 0) {
+					supported = true;
+					break;
+				}
+			}
+		}
+		if (!supported)
+			NV_FAIL("Selected GPU does not support %s encoding", get_codec_name(enc->codec));
+	}
+
+	bfree(guids);
+	return supported;
 }
 
 static void initialize_params(struct nvenc_data *enc, const GUID *nv_preset, NV_ENC_TUNING_INFO nv_tuning,
@@ -206,7 +252,66 @@ static inline NV_ENC_MULTI_PASS get_nv_multipass(const char *multipass)
 
 static bool is_10_bit(const struct nvenc_data *enc)
 {
-	return enc->non_texture ? enc->in_format == VIDEO_FORMAT_P010 : obs_p010_tex_active();
+	return enc->non_texture ? enc->in_format == VIDEO_FORMAT_P010
+				: nvenc_video_tex_active(enc->encoder, VIDEO_FORMAT_P010);
+}
+
+static bool configure_lookahead(struct nvenc_data *enc)
+{
+	NV_ENC_CONFIG *config = &enc->config;
+	int rc_lookahead = 0;
+
+	const bool use_profile_lookahead = config->rcParams.enableLookahead;
+	bool lookahead = enc->props.lookahead && nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_LOOKAHEAD);
+
+	if (lookahead) {
+		rc_lookahead = use_profile_lookahead ? config->rcParams.lookaheadDepth : 8;
+
+		/* Due to the additional calculations required to handle lookahead,
+		 * get the user override here (if any). */
+		get_user_arg_int(enc, "lookaheadDepth", &rc_lookahead);
+	}
+
+	/* The selected preset may enable lookahead. Clear its values before
+	 * enabling it only when requested and supported by the active device. */
+	config->rcParams.enableLookahead = 0;
+	config->rcParams.lookaheadDepth = 0;
+
+	int buf_count = max(4, config->frameIntervalP * 2 * 2);
+	if (lookahead) {
+		buf_count = max(buf_count, config->frameIntervalP + rc_lookahead + EXTRA_BUFFERS);
+	}
+
+	buf_count = min(64, buf_count);
+	enc->buf_count = buf_count;
+
+	const int output_delay = buf_count - 1;
+	enc->output_delay = output_delay;
+
+	if (lookahead) {
+		const int lkd_bound = output_delay - config->frameIntervalP - 4;
+		if (lkd_bound >= 0) {
+			config->rcParams.enableLookahead = 1;
+			config->rcParams.lookaheadDepth = min(rc_lookahead, lkd_bound);
+			config->rcParams.disableIadapt = 0;
+			config->rcParams.disableBadapt = 0;
+		} else {
+			lookahead = false;
+		}
+	}
+
+	config->rcParams.disableIadapt = enc->props.disable_scenecut;
+	return lookahead;
+}
+
+static void configure_adaptive_quantization(struct nvenc_data *enc)
+{
+	NV_ENC_RC_PARAMS *rc = &enc->config.rcParams;
+
+	/* Explicitly override preset defaults, including when AQ is disabled. */
+	rc->enableAQ = enc->props.adaptive_quantization;
+	rc->aqStrength = enc->props.adaptive_quantization ? 8 : 0;
+	rc->enableTemporalAQ = enc->props.adaptive_quantization && nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ);
 }
 
 static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
@@ -215,7 +320,6 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 
 	int bitrate = (int)enc->props.bitrate;
 	int max_bitrate = (int)enc->props.max_bitrate;
-	int rc_lookahead = 0;
 
 	bool cqvbr = astrcmpi(enc->props.rate_control, "CQVBR") == 0;
 	bool vbr = cqvbr || astrcmpi(enc->props.rate_control, "VBR") == 0;
@@ -282,52 +386,8 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 	config->gopLength = gop_size;
 	config->frameIntervalP = gop_size == 1 ? 0 : (int32_t)enc->props.bf + 1;
 
-	/* lookahead */
-
-	const bool use_profile_lookahead = config->rcParams.enableLookahead;
-	bool lookahead = nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_LOOKAHEAD) &&
-			 (enc->props.lookahead || use_profile_lookahead);
-
-	if (lookahead) {
-		rc_lookahead = use_profile_lookahead ? config->rcParams.lookaheadDepth : 8;
-
-		/* Due to the additional calculations required to handle lookahead,
-		 * get the user override here (if any). */
-		get_user_arg_int(enc, "lookaheadDepth", &rc_lookahead);
-	}
-
-	int buf_count = max(4, config->frameIntervalP * 2 * 2);
-	if (lookahead) {
-		buf_count = max(buf_count, config->frameIntervalP + rc_lookahead + EXTRA_BUFFERS);
-	}
-
-	buf_count = min(64, buf_count);
-	enc->buf_count = buf_count;
-
-	const int output_delay = buf_count - 1;
-	enc->output_delay = output_delay;
-
-	if (lookahead) {
-		const int lkd_bound = output_delay - config->frameIntervalP - 4;
-		if (lkd_bound >= 0) {
-			config->rcParams.enableLookahead = 1;
-			config->rcParams.lookaheadDepth = min(rc_lookahead, lkd_bound);
-			config->rcParams.disableIadapt = 0;
-			config->rcParams.disableBadapt = 0;
-		} else {
-			lookahead = false;
-		}
-	}
-
-	enc->config.rcParams.disableIadapt = enc->props.disable_scenecut;
-
-	/* psycho aq */
-
-	if (enc->props.adaptive_quantization) {
-		config->rcParams.enableAQ = 1;
-		config->rcParams.aqStrength = 8;
-		config->rcParams.enableTemporalAQ = nv_get_cap(enc, NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ);
-	}
+	bool lookahead = configure_lookahead(enc);
+	configure_adaptive_quantization(enc);
 
 	/* -------------------------- */
 	/* rate control               */
@@ -391,7 +451,9 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 	dstr_catf(&log, "\tb-ref-mode:   %ld\n", enc->props.bframe_ref_mode);
 	dstr_catf(&log, "\tlookahead:    %s (%d frames)\n", lookahead ? "true" : "false",
 		  config->rcParams.lookaheadDepth);
-	dstr_catf(&log, "\taq:           %s\n", enc->props.adaptive_quantization ? "true" : "false");
+	dstr_catf(&log, "\taq:           %s\n", config->rcParams.enableAQ ? "true" : "false");
+	dstr_catf(&log, "\ttemporal aq:  %s\n", config->rcParams.enableTemporalAQ ? "true" : "false");
+	dstr_catf(&log, "\tbuffers:      %u\n", enc->buf_count);
 
 	if (enc->props.split_encode) {
 		dstr_catf(&log, "\tsplit encode: %ld\n", enc->props.split_encode);
@@ -582,7 +644,7 @@ static bool init_encoder_hevc(struct nvenc_data *enc, obs_data_t *settings)
 		config->profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
 		profile_is_10bpc = true;
 	} else if (is_10_bit(enc)) {
-		blog(LOG_WARNING, "[obs-nvenc] Forcing main10 for P010");
+		blog(LOG_WARNING, "[nvenckepler] Forcing main10 for P010");
 		config->profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
 		profile_is_10bpc = true;
 	} else {
@@ -733,6 +795,9 @@ static void *nvenc_create_internal(enum codec_type codec, obs_data_t *settings, 
 	if (!init_session(enc)) {
 		goto fail;
 	}
+	if (!session_supports_codec(enc)) {
+		goto fail;
+	}
 	if (!init_encoder(enc, codec, settings, encoder)) {
 		goto fail;
 	}
@@ -777,23 +842,24 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 #endif
 
 	if (gpu_set && gpu != -1 && texture && !force_tex) {
-		blog(LOG_INFO, "[obs-nvenc] different GPU selected by user, falling back "
+		blog(LOG_INFO, "[nvenckepler] different GPU selected by user, falling back "
 			       "to non-texture encoder");
 		goto reroute;
 	}
 
 	if (obs_encoder_scaling_enabled(encoder)) {
 		if (obs_encoder_gpu_scaling_enabled(encoder)) {
-			blog(LOG_INFO, "[obs-nvenc] GPU scaling enabled");
+			blog(LOG_INFO, "[nvenckepler] GPU scaling enabled");
 		} else if (texture) {
-			blog(LOG_INFO, "[obs-nvenc] CPU scaling enabled, falling back to"
+			blog(LOG_INFO, "[nvenckepler] CPU scaling enabled, falling back to"
 				       " non-texture encoder");
 			goto reroute;
 		}
 	}
 
-	if (texture && !obs_p010_tex_active() && !obs_nv12_tex_active()) {
-		blog(LOG_INFO, "[obs-nvenc] nv12/p010 not active, falling back to "
+	if (texture && !nvenc_video_tex_active(encoder, VIDEO_FORMAT_P010) &&
+	    !nvenc_video_tex_active(encoder, VIDEO_FORMAT_NV12)) {
+		blog(LOG_INFO, "[nvenckepler] nv12/p010 not active, falling back to "
 			       "non-texture encoder");
 		goto reroute;
 	}
@@ -810,14 +876,7 @@ reroute:
 		return NULL;
 	}
 
-	switch (codec) {
-	case CODEC_H264:
-		return obs_encoder_create_rerouted(encoder, "obs_nvenc_h264_soft");
-	case CODEC_HEVC:
-		return obs_encoder_create_rerouted(encoder, "obs_nvenc_hevc_soft");
-	}
-
-	return NULL;
+	return nvenc_reroute_to_encoder(encoder, codec, false);
 }
 
 static void *h264_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
@@ -825,7 +884,7 @@ static void *h264_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
 	return nvenc_create_base(CODEC_H264, settings, encoder, true);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void *hevc_nvenc_create(obs_data_t *settings, obs_encoder_t *encoder)
 {
 	return nvenc_create_base(CODEC_HEVC, settings, encoder, true);
@@ -837,7 +896,7 @@ static void *h264_nvenc_soft_create(obs_data_t *settings, obs_encoder_t *encoder
 	return nvenc_create_base(CODEC_H264, settings, encoder, false);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 static void *hevc_nvenc_soft_create(obs_data_t *settings, obs_encoder_t *encoder)
 {
 	return nvenc_create_base(CODEC_HEVC, settings, encoder, false);
@@ -853,23 +912,29 @@ static void nvenc_destroy(void *data)
 	if (enc->encode_started) {
 		NV_ENC_PIC_PARAMS params = {NV_ENC_PIC_PARAMS_VER};
 		params.encodePicFlags = NV_ENC_PIC_FLAG_EOS;
-		nv.nvEncEncodePicture(enc->session, &params);
-		get_encoded_packet(enc, true);
+		/* Do not wait for output after a failed EOS submission. */
+		if (!NV_FAILED(nv.nvEncEncodePicture(enc->session, &params)))
+			get_encoded_packet(enc, true);
 	}
 
 	for (size_t i = 0; i < enc->bitstreams.num; i++) {
 		nv_bitstream_free(enc, &enc->bitstreams.array[i]);
 	}
-	if (enc->session)
-		nv.nvEncDestroyEncoder(enc->session);
-
+	/* Unmap/unregister all input resources while the session is alive.
+	 * Keep the underlying graphics device/context alive until it is gone. */
 #ifdef _WIN32
 	d3d11_free_textures(enc);
+#endif
+	cuda_free_surfaces(enc);
+	if (enc->session) {
+		NV_FAILED(nv.nvEncDestroyEncoder(enc->session));
+		enc->session = NULL;
+	}
+#ifdef _WIN32
 	d3d11_free(enc);
 #else
 	cuda_opengl_free(enc);
 #endif
-	cuda_free_surfaces(enc);
 	cuda_ctx_free(enc);
 
 	bfree(enc->header);
@@ -903,6 +968,28 @@ static bool get_encoded_packet(struct nvenc_data *enc, bool finalize)
 	if (!finalize && enc->buffers_queued < enc->output_delay)
 		return true;
 
+	/* Obtain and validate the header before locking an output buffer.
+	 * The final drain discards packets and does not need a header. */
+	if (!finalize && enc->first_packet) {
+		NV_ENC_SEQUENCE_PARAM_PAYLOAD payload = {0};
+		uint8_t buf[NV_MAX_SEQ_HDR_LEN];
+		uint32_t size = 0;
+		payload.version = NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER;
+		payload.spsppsBuffer = buf;
+		payload.inBufferSize = sizeof(buf);
+		payload.outSPSPPSPayloadSize = &size;
+
+		if (NV_FAILED(nv.nvEncGetSequenceParams(s, &payload)))
+			return false;
+		if (!size || size > sizeof(buf)) {
+			error("Invalid NVENC sequence header size: %u", size);
+			return false;
+		}
+		enc->header = bmemdup(buf, size);
+		enc->header_size = size;
+		enc->first_packet = false;
+	}
+
 	size_t count = finalize ? enc->buffers_queued : 1;
 
 	for (size_t i = 0; i < count; i++) {
@@ -923,22 +1010,6 @@ static bool get_encoded_packet(struct nvenc_data *enc, bool finalize)
 
 		if (NV_FAILED(nv.nvEncLockBitstream(s, &lock))) {
 			return false;
-		}
-
-		if (enc->first_packet) {
-			NV_ENC_SEQUENCE_PARAM_PAYLOAD payload = {0};
-			uint8_t buf[256];
-			uint32_t size = 0;
-
-			payload.version = NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER;
-			payload.spsppsBuffer = buf;
-			payload.inBufferSize = sizeof(buf);
-			payload.outSPSPPSPayloadSize = &size;
-
-			nv.nvEncGetSequenceParams(s, &payload);
-			enc->header = bmemdup(buf, size);
-			enc->header_size = size;
-			enc->first_packet = false;
 		}
 
 		da_copy_array(enc->packet_data, lock.bitstreamBufferPtr, lock.bitstreamSizeInBytes);
@@ -1086,8 +1157,9 @@ bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs, void *pi
 	if (enc->non_texture) {
 		params.bufferFmt = enc->surface_format;
 	} else {
-		params.bufferFmt = obs_p010_tex_active() ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT
-							 : NV_ENC_BUFFER_FORMAT_NV12;
+		params.bufferFmt = nvenc_video_tex_active(enc->encoder, VIDEO_FORMAT_P010)
+					   ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+					   : NV_ENC_BUFFER_FORMAT_NV12;
 	}
 
 	/* Add ROI map if enabled */
@@ -1100,6 +1172,8 @@ bool nvenc_encode_base(struct nvenc_data *enc, struct nv_bitstream *bs, void *pi
 		return false;
 	}
 
+	/* Both SUCCESS and NEED_MORE_INPUT accept this input frame. */
+	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 	enc->encode_started = true;
 	enc->buffers_queued++;
 
@@ -1170,7 +1244,7 @@ static bool nvenc_sei_data(void *data, uint8_t **sei, size_t *size)
 }
 
 struct obs_encoder_info h264_nvenc_info = {
-	.id = "obs_nvenc_h264_tex",
+	.id = NVENCKEPLER_H264_TEX_ID,
 	.codec = "h264",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_PASS_TEXTURE | OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI,
@@ -1189,9 +1263,9 @@ struct obs_encoder_info h264_nvenc_info = {
 	.get_sei_data = nvenc_sei_data,
 };
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info hevc_nvenc_info = {
-	.id = "obs_nvenc_hevc_tex",
+	.id = NVENCKEPLER_HEVC_TEX_ID,
 	.codec = "hevc",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_PASS_TEXTURE | OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI,
@@ -1212,7 +1286,7 @@ struct obs_encoder_info hevc_nvenc_info = {
 #endif
 
 struct obs_encoder_info h264_nvenc_soft_info = {
-	.id = "obs_nvenc_h264_soft",
+	.id = NVENCKEPLER_H264_SOFT_ID,
 	.codec = "h264",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI | OBS_ENCODER_CAP_INTERNAL,
@@ -1228,9 +1302,9 @@ struct obs_encoder_info h264_nvenc_soft_info = {
 	.get_video_info = nvenc_soft_video_info,
 };
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 struct obs_encoder_info hevc_nvenc_soft_info = {
-	.id = "obs_nvenc_hevc_soft",
+	.id = NVENCKEPLER_HEVC_SOFT_ID,
 	.codec = "hevc",
 	.type = OBS_ENCODER_VIDEO,
 	.caps = OBS_ENCODER_CAP_DYN_BITRATE | OBS_ENCODER_CAP_ROI | OBS_ENCODER_CAP_INTERNAL,
@@ -1246,13 +1320,3 @@ struct obs_encoder_info hevc_nvenc_soft_info = {
 	.get_video_info = nvenc_soft_video_info,
 };
 #endif
-
-void register_encoders(void)
-{
-	obs_register_encoder(&h264_nvenc_info);
-	obs_register_encoder(&h264_nvenc_soft_info);
-#ifdef ENABLE_HEVC
-	obs_register_encoder(&hevc_nvenc_info);
-	obs_register_encoder(&hevc_nvenc_soft_info);
-#endif
-}

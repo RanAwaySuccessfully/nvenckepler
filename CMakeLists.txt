@@ -10,6 +10,15 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" OFF)
 option(ENABLE_QT "Use Qt functionality" OFF)
 option(ENABLE_HEVC "Enable HEVC encoders" ON)
 
+set(NVENCKEPLER_NVENC_API "11.0" CACHE STRING "NVENC API version (11.0 or 11.1)")
+set_property(CACHE NVENCKEPLER_NVENC_API PROPERTY STRINGS "11.0" "11.1")
+set(
+  NVENCKEPLER_NV_CODEC_HEADERS_INCLUDE_DIR
+  ""
+  CACHE PATH
+  "Optional directory containing matching ffnvcodec headers (offline builds)"
+)
+
 include(compilerconfig)
 include(defaults)
 include(helpers)
@@ -55,6 +64,8 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/common" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/finders")
 
 find_package(FFnvcodec 11 REQUIRED)
+# Prefer the selected headers to any version bundled in obs-deps.
+target_include_directories(${CMAKE_PROJECT_NAME} BEFORE PRIVATE "${FFnvcodec_INCLUDE_DIR}")
 
 add_subdirectory(src/tester)
 
@@ -69,9 +80,11 @@ target_sources(
     src/nvenc-cuda.c
     src/nvenc-helpers.c
     src/nvenc-helpers.h
+    src/nvenc-texture.c
     src/nvenc-internal.h
     src/nvenc-opts-parser.c
     src/nvenc-properties.c
+    src/nvenc-registration.c
     src/nvenc.c
     src/obs-nvenc.c
     src/obs-nvenc.h
@@ -79,7 +92,10 @@ target_sources(
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE OBS::libobs OBS::opts-parser FFnvcodec::FFnvcodec $<$<PLATFORM_ID:Linux>:OBS::glad>
+  PRIVATE OBS::libobs OBS::opts-parser FFnvcodec::FFnvcodec $<$<PLATFORM_ID:Linux>:OBS::glad> ${CMAKE_DL_LIBS}
 )
 
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE $<$<BOOL:${ENABLE_NVENC_FFMPEG_IDS}>:REGISTER_FFMPEG_IDS>)
+target_compile_definitions(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE NVENCKEPLER_ENABLE_HEVC=$<BOOL:${ENABLE_HEVC}> $<$<BOOL:${ENABLE_NVENC_FFMPEG_IDS}>:REGISTER_FFMPEG_IDS>
+)

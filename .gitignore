@@ -9,14 +9,20 @@
 !/deps
 !/shared
 !/src
+!/tests
 !.clang-format
 !.gersemirc
 !.gitignore
 !buildspec.json
 !CMakeLists.txt
+!CHANGELOG.md
 !CMakePresets.json
 !LICENSE
 !README.md
+
+# Exclude Python test and packaging bytecode
+__pycache__/
+*.py[cod]
 
 # Exclude lock files
 *.lock.json

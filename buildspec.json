@@ -11,6 +11,9 @@
         },
         "prebuilt": {
             "version": "v0.2.0",
+            "contentVersion": {
+                "windows-x64": "2025.07.11"
+            },
             "baseUrl": "https://github.com/RanAwaySuccessfully/nvenckepler/releases/download",
             "label": "Pre-Built obs-deps",
             "hashes": {
@@ -38,7 +41,7 @@
     },
     "name": "nvenckepler",
     "displayName": "NVENC Kepler Plugin",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "author": "RanAwaySuccessfully",
     "website": "https://github.com/RanAwaySuccessfully/obs-nvenckepler",
     "email": "RanAwaySuccessfully@users.noreply.github.com"

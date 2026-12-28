@@ -10,14 +10,15 @@ void cuda_opengl_free(struct nvenc_data *enc)
 	if (!enc->cu_ctx)
 		return;
 
-	cu->cuCtxPushCurrent(enc->cu_ctx);
+	if (!cuda_error_check(enc, cu->cuCtxPushCurrent(enc->cu_ctx), __FUNCTION__, "cuCtxPushCurrent"))
+		return;
 	for (size_t i = 0; i < enc->input_textures.num; i++) {
 		CUgraphicsResource res_y = enc->input_textures.array[i].res_y;
 		CUgraphicsResource res_uv = enc->input_textures.array[i].res_uv;
 		cu->cuGraphicsUnregisterResource(res_y);
 		cu->cuGraphicsUnregisterResource(res_uv);
 	}
-	cu->cuCtxPopCurrent(NULL);
+	cuda_error_check(enc, cu->cuCtxPopCurrent(NULL), __FUNCTION__, "cuCtxPopCurrent");
 }
 
 /* ------------------------------------------------------------------------- */
@@ -96,7 +97,7 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	struct nvenc_data *enc = data;
 	struct nv_cuda_surface *surf;
 	struct nv_bitstream *bs;
-	const bool p010 = obs_p010_tex_active();
+	const bool p010 = nvenc_video_tex_active(enc->encoder, VIDEO_FORMAT_P010);
 	GLuint input_tex[2];
 
 	if (tex == NULL || tex->tex[0] == NULL) {
@@ -107,8 +108,6 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 
 	bs = &enc->bitstreams.array[enc->next_bitstream];
 	surf = &enc->surfaces.array[enc->next_bitstream];
-
-	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
 
 	/* ------------------------------------ */
 	/* copy to CUDA data                    */

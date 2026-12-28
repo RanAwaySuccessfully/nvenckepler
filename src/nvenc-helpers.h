@@ -8,6 +8,17 @@
 #include <obs-module.h>
 #include <ffnvcodec/nvEncodeAPI.h>
 
+/* Use a plugin-owned definition: libobs may export ENABLE_HEVC independently. */
+#ifndef NVENCKEPLER_ENABLE_HEVC
+#define NVENCKEPLER_ENABLE_HEVC 0
+#endif
+
+/* Stable, plugin-owned IDs; never route a Kepler encoder into OBS's NVENC. */
+#define NVENCKEPLER_H264_TEX_ID "nvenckepler_h264_tex"
+#define NVENCKEPLER_H264_SOFT_ID "nvenckepler_h264_soft"
+#define NVENCKEPLER_HEVC_TEX_ID "nvenckepler_hevc_tex"
+#define NVENCKEPLER_HEVC_SOFT_ID "nvenckepler_hevc_soft"
+
 #define NVCODEC_CONFIGURED_VERSION ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION)
 
 #if NVENCAPI_MAJOR_VERSION > 12 || NVENCAPI_MINOR_VERSION >= 1
@@ -22,6 +33,25 @@ enum codec_type {
 	CODEC_H264,
 	CODEC_HEVC,
 };
+
+/* All fallback and compatibility routes must stay inside this plugin. */
+static inline void *nvenc_reroute_to_encoder(obs_encoder_t *encoder, enum codec_type codec, bool texture)
+{
+	switch (codec) {
+	case CODEC_H264:
+		return obs_encoder_create_rerouted(encoder,
+						   texture ? NVENCKEPLER_H264_TEX_ID : NVENCKEPLER_H264_SOFT_ID);
+	case CODEC_HEVC:
+#if NVENCKEPLER_ENABLE_HEVC
+		return obs_encoder_create_rerouted(encoder,
+						   texture ? NVENCKEPLER_HEVC_TEX_ID : NVENCKEPLER_HEVC_SOFT_ID);
+#else
+		return NULL;
+#endif
+	}
+
+	return NULL;
+}
 
 static const char *get_codec_name(enum codec_type type)
 {
@@ -73,7 +103,11 @@ int num_encoder_devices(void);
 bool is_codec_supported(enum codec_type codec);
 bool has_broken_split_encoding(void);
 
+/* Use per-encoder texture state when the running OBS exports it. */
+bool nvenc_video_tex_active(const obs_encoder_t *encoder, enum video_format format);
+
 void register_encoders(void);
+/* Register unclaimed old IDs only after all modules have loaded. */
 void register_compat_encoders(void);
 
 #define nv_fail(encoder, format, ...) nv_fail2(encoder, enc->session, format, ##__VA_ARGS__)

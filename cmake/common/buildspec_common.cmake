@@ -2,6 +2,10 @@
 
 include_guard(GLOBAL)
 
+if(OS_WINDOWS)
+  include("${CMAKE_CURRENT_LIST_DIR}/../windows/obs-build.cmake")
+endif()
+
 # _check_deps_version: Checks for obs-deps VERSION file in prefix paths
 function(_check_deps_version version)
   set(found FALSE)
@@ -46,17 +50,29 @@ function(_check_deps_version version)
   return(PROPAGATE found CMAKE_PREFIX_PATH)
 endfunction()
 
+# A repackaged dependency can have a release tag unrelated to its internal VERSION.
+# Check the exact pinned extraction, never an unrelated CMAKE_PREFIX_PATH entry.
+function(_check_packaged_deps_version path expected result)
+  set(matches FALSE)
+  if(EXISTS "${path}/share/obs-deps/VERSION")
+    file(READ "${path}/share/obs-deps/VERSION" actual)
+    string(STRIP "${actual}" actual)
+    string(REPLACE "-" "." actual "${actual}")
+    string(REPLACE "-" "." expected "${expected}")
+    if(actual STREQUAL expected)
+      set(matches TRUE)
+    endif()
+  endif()
+  set(${result} "${matches}" PARENT_SCOPE)
+endfunction()
+
 # _setup_obs_studio: Create obs-studio build project, then build libobs and obs-frontend-api
 function(_setup_obs_studio)
   if(NOT libobs_DIR)
     set(_is_fresh --fresh)
   endif()
 
-  if(OS_WINDOWS)
-    set(_cmake_generator "${CMAKE_GENERATOR}")
-    set(_cmake_arch "-A ${arch},version=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
-    set(_cmake_extra "-DCMAKE_SYSTEM_VERSION=${CMAKE_SYSTEM_VERSION} -DCMAKE_ENABLE_SCRIPTING=OFF")
-  elseif(OS_MACOS)
+  if(OS_MACOS)
     set(_cmake_generator "Xcode")
     set(_cmake_arch "-DCMAKE_OSX_ARCHITECTURES:STRING='arm64;x86_64'")
     set(_cmake_extra "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
@@ -130,6 +146,12 @@ function(_check_dependencies)
     string(JSON label GET ${data} label)
     string(JSON revision ERROR_VARIABLE error GET ${data} revision ${platform})
 
+    # Optional per-platform internal version; the release tag still selects the asset.
+    string(JSON content_version ERROR_VARIABLE content_version_error GET ${data} contentVersion ${platform})
+    if(content_version_error)
+      set(content_version "")
+    endif()
+
     message(STATUS "Setting up ${label} (${arch})")
 
     set(file "${${dependency}_filename}")
@@ -148,8 +170,7 @@ function(_check_dependencies)
 
     if(EXISTS "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256")
       file(
-        READ
-        "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256"
+        READ "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256"
         OBS_DEPENDENCY_${dependency}_${arch}_HASH
       )
     endif()
@@ -157,7 +178,11 @@ function(_check_dependencies)
     set(skip FALSE)
     if(dependency STREQUAL prebuilt OR dependency STREQUAL qt6)
       if(OBS_DEPENDENCY_${dependency}_${arch}_HASH STREQUAL ${hash})
-        _check_deps_version(${version})
+        if(content_version)
+          _check_packaged_deps_version("${dependencies_dir}/${destination}" "${content_version}" found)
+        else()
+          _check_deps_version(${version})
+        endif()
 
         if(found)
           set(skip TRUE)
@@ -166,6 +191,9 @@ function(_check_dependencies)
     endif()
 
     if(skip)
+      if(content_version)
+        list(APPEND CMAKE_PREFIX_PATH "${dependencies_dir}/${destination}")
+      endif()
       message(STATUS "Setting up ${label} (${arch}) - skipped")
       continue()
     endif()
@@ -191,7 +219,23 @@ function(_check_dependencies)
       endif()
     endif()
 
-    if(NOT OBS_DEPENDENCY_${dependency}_${arch}_HASH STREQUAL ${hash})
+    if(OS_WINDOWS AND dependency STREQUAL obs-studio)
+      set(_obs_version "${version}")
+      set(_obs_source "${CMAKE_BINARY_DIR}/_obs-source/${destination}")
+      _prepare_windows_obs_source("${dependencies_dir}/${file}" "${hash}" "${_obs_source}" "${version}")
+      message(STATUS "Setting up ${label} (${arch}) - done")
+      continue()
+    endif()
+
+    if(content_version)
+      # On a cache miss, verify even an already downloaded archive before replacing files.
+      file(SHA256 "${dependencies_dir}/${file}" archive_hash)
+      if(NOT archive_hash STREQUAL hash)
+        message(FATAL_ERROR "Invalid SHA256 for ${dependencies_dir}/${file}; remove the archive and retry.")
+      endif()
+      file(REMOVE "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256")
+      file(REMOVE_RECURSE "${dependencies_dir}/${destination}")
+    elseif(NOT OBS_DEPENDENCY_${dependency}_${arch}_HASH STREQUAL ${hash})
       file(REMOVE_RECURSE "${dependencies_dir}/${destination}")
     endif()
 
@@ -201,6 +245,16 @@ function(_check_dependencies)
         file(ARCHIVE_EXTRACT INPUT "${dependencies_dir}/${file}" DESTINATION "${dependencies_dir}")
       else()
         file(ARCHIVE_EXTRACT INPUT "${dependencies_dir}/${file}" DESTINATION "${dependencies_dir}/${destination}")
+      endif()
+    endif()
+
+    if(content_version)
+      _check_packaged_deps_version("${dependencies_dir}/${destination}" "${content_version}" found)
+      if(NOT found)
+        message(
+          FATAL_ERROR
+          "Invalid internal VERSION for ${label} at ${dependencies_dir}/${destination}; expected ${content_version}."
+        )
       endif()
     endif()
 
@@ -223,5 +277,23 @@ function(_check_dependencies)
 
   set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} CACHE PATH "CMake prefix search path" FORCE)
 
-  _setup_obs_studio()
+  if(OS_WINDOWS)
+    # Drop the old shared install prefix and any previous private OBS install.
+    list(REMOVE_ITEM CMAKE_PREFIX_PATH "${dependencies_dir}")
+    foreach(_prefix IN LISTS CMAKE_PREFIX_PATH)
+      string(FIND "${_prefix}" "${CMAKE_BINARY_DIR}/_obs-install/" _obs_prefix_pos)
+      if(_obs_prefix_pos EQUAL 0)
+        list(REMOVE_ITEM CMAKE_PREFIX_PATH "${_prefix}")
+      endif()
+    endforeach()
+    set(_obs_install "${CMAKE_BINARY_DIR}/_obs-install/${_obs_version}")
+    _setup_windows_obs_studio("${_obs_source}" "${_obs_install}" "${_obs_version}")
+    list(PREPEND CMAKE_PREFIX_PATH "${_obs_install}")
+    set(CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH}" CACHE PATH "CMake prefix search path" FORCE)
+    # Override stale package locations from builds using the old shared .deps prefix.
+    set(libobs_DIR "${_obs_install}/cmake" CACHE PATH "Bundled libobs package" FORCE)
+    set(obs-frontend-api_DIR "${_obs_install}/cmake" CACHE PATH "Bundled OBS frontend package" FORCE)
+  else()
+    _setup_obs_studio()
+  endif()
 endfunction()

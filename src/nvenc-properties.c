@@ -66,7 +66,7 @@ void h264_nvenc_defaults(obs_data_t *settings)
 	nvenc_defaults_base(CODEC_H264, settings);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 void hevc_nvenc_defaults(obs_data_t *settings)
 {
 	nvenc_defaults_base(CODEC_HEVC, settings);
@@ -121,8 +121,7 @@ obs_properties_t *nvenc_properties_internal(enum codec_type codec)
 	p = obs_properties_add_int(props, "bitrate", obs_module_text("Bitrate"), 50, UINT32_MAX / 1000, 50);
 	obs_property_int_set_suffix(p, " Kbps");
 
-	obs_properties_add_int(props, "target_quality", obs_module_text("TargetQuality"), 1,
-			       51, 1);
+	obs_properties_add_int(props, "target_quality", obs_module_text("TargetQuality"), 1, 51, 1);
 
 	p = obs_properties_add_int(props, "max_bitrate", obs_module_text("MaxBitrate"), 0, UINT32_MAX / 1000, 50);
 	obs_property_int_set_suffix(p, " Kbps");
@@ -241,7 +240,7 @@ obs_properties_t *h264_nvenc_properties(void *unused)
 	return nvenc_properties_internal(CODEC_H264);
 }
 
-#ifdef ENABLE_HEVC
+#if NVENCKEPLER_ENABLE_HEVC
 obs_properties_t *hevc_nvenc_properties(void *unused)
 {
 	UNUSED_PARAMETER(unused);
